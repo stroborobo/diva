@@ -93,19 +93,16 @@ actor Redecoder: Engine {
 }
 
 enum Engines {
-    static func parakeet(publish: @escaping Publish) -> Redecoder {
-        let manager = AsrManager()
+    static func parakeet(wordsFile: String?, publish: @escaping Publish) -> Redecoder {
+        let box = ParakeetBox(wordsFile: wordsFile)
         return Redecoder(
             name: "Parakeet v3", minGap: .milliseconds(250), publish: publish,
-            load: { try await manager.loadModels(AsrModels.downloadAndLoad(version: .v3)) },
-            decode: { samples in
-                var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-                return try await manager.transcribe(samples, decoderState: &state).text
-            })
+            load: { try await box.load() },
+            decode: { samples in try await box.decode(samples) })
     }
 
-    static func whisper(language: String, publish: @escaping Publish) -> Redecoder {
-        let box = WhisperBox(language: language)
+    static func whisper(language: String, words: [String], publish: @escaping Publish) -> Redecoder {
+        let box = WhisperBox(language: language, words: words)
         return Redecoder(
             name: "Whisper large-v3-turbo", minGap: .milliseconds(400), publish: publish,
             load: { try await box.load() },
@@ -113,18 +110,57 @@ enum Engines {
     }
 }
 
-/// Holds the WhisperKit pipe, which only exists after the download.
+/// Parakeet plus, with a word list, FluidAudio's vocabulary boosting: a
+/// small CTC model spots the listed terms in the audio and swaps them into
+/// the text where they fit.
+actor ParakeetBox {
+    private let manager = AsrManager()
+    private let wordsFile: String?
+    private var boost: VocabularyBoostingSession?
+
+    init(wordsFile: String?) { self.wordsFile = wordsFile }
+
+    func load() async throws {
+        try await manager.loadModels(AsrModels.downloadAndLoad(version: .v3))
+        if let wordsFile {
+            let (vocabulary, ctc) = try await CustomVocabularyContext.loadWithCtcTokens(from: wordsFile)
+            boost = try await VocabularyBoostingSession(vocabulary: vocabulary, ctcModels: ctc)
+        }
+    }
+
+    func decode(_ samples: [Float]) async throws -> String {
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(samples, decoderState: &state)
+        if let boost,
+           let out = await boost.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: samples),
+           out.wasModified {
+            return out.text
+        }
+        return result.text
+    }
+}
+
+/// Holds the WhisperKit pipe, which only exists after the download. A word
+/// list becomes the decoder prompt, the usual way to bias Whisper's spelling.
 actor WhisperBox {
     private var pipe: WhisperKit?
-    private let options: DecodingOptions
+    private var options: DecodingOptions
+    private let words: [String]
 
-    init(language: String) {
+    init(language: String, words: [String]) {
+        self.words = words
         options = DecodingOptions(language: language, detectLanguage: false,
                                   skipSpecialTokens: true, withoutTimestamps: true)
     }
 
     func load() async throws {
-        pipe = try await WhisperKit(WhisperKitConfig(model: "openai_whisper-large-v3-v20240930_turbo_632MB"))
+        let pipe = try await WhisperKit(WhisperKitConfig(model: "openai_whisper-large-v3-v20240930_turbo_632MB"))
+        if !words.isEmpty, let tokenizer = pipe.tokenizer {
+            let begin = tokenizer.specialTokens.specialTokenBegin
+            options.promptTokens = tokenizer.encode(text: " " + words.joined(separator: ", ") + ".")
+                .filter { $0 < begin }
+        }
+        self.pipe = pipe
     }
 
     func decode(_ samples: [Float]) async throws -> String {
@@ -142,10 +178,12 @@ actor Nemotron: Engine {
     nonisolated let name = "Nemotron 3.5 streaming"
     private let manager = StreamingNemotronMultilingualAsrManager()
     private let locale: String
+    private let wordsFile: String?
     private let publish: Publish
 
-    init(locale: String, publish: @escaping Publish) {
+    init(locale: String, wordsFile: String?, publish: @escaping Publish) {
         self.locale = locale
+        self.wordsFile = wordsFile
         self.publish = publish
     }
 
@@ -153,6 +191,10 @@ actor Nemotron: Engine {
         let dir = try await StreamingNemotronMultilingualAsrManager.downloadVariant(languageCode: locale, chunkMs: 560)
         try await manager.loadModels(from: dir)
         await manager.setLanguage(locale)
+        if let wordsFile { // hotword biasing while decoding
+            let vocabulary = try CustomVocabularyContext.loadVocabularyFile(at: URL(fileURLWithPath: wordsFile))
+            await manager.setCustomVocabulary(vocabulary.terms)
+        }
     }
 
     func begin() async { await manager.reset() }
@@ -177,6 +219,7 @@ actor Nemotron: Engine {
 actor Apple: Engine {
     nonisolated let name = "Apple SpeechAnalyzer"
     private let locale: Locale
+    private let words: [String]
     private let publish: Publish
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
@@ -186,8 +229,9 @@ actor Apple: Engine {
     private var finalized = ""
     private var volatile = ""
 
-    init(locale: Locale, publish: @escaping Publish) {
+    init(locale: Locale, words: [String], publish: @escaping Publish) {
         self.locale = locale
+        self.words = words
         self.publish = publish
     }
 
@@ -209,6 +253,11 @@ actor Apple: Engine {
         volatile = ""
         let module = transcriber()
         let analyzer = SpeechAnalyzer(modules: [module])
+        if !words.isEmpty { // contextual strings: terms the model should prefer
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = words
+            try await analyzer.setContext(context)
+        }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
         else { throw BenchError("no audio format for SpeechAnalyzer") }
         self.format = format

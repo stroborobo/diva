@@ -3,11 +3,15 @@ import Foundation
 
 // Usage:
 //   asr-bench [--engines apple,whisper,parakeet,nemotron] [--lang en|de] [--out DIR]
-//   asr-bench replay FILE.wav [same options]
+//   asr-bench [--words FILE] ...   one term per line, given to every engine
+//   asr-bench replay FILE.wav... [--fast] [same options]   one utterance per file;
+//     --fast skips the live pace: right for final texts, wrong for timings
 // Live: space starts an utterance, space again ends it, q quits.
 
 struct Options {
-    var replay: URL?
+    var replay: [URL] = []
+    var words: String?
+    var fast = false
     var engines = ["nemotron", "parakeet", "whisper", "apple"]
     var lang = Lang.en // in game Bo dictates English
     var out = "testdata/asr-bench"
@@ -18,8 +22,16 @@ struct Options {
         while let arg = rest.popFirst() {
             switch arg {
             case "replay":
-                guard let path = rest.popFirst() else { throw BenchError("replay needs a .wav file") }
-                options.replay = URL(fileURLWithPath: path)
+                while let path = rest.first, !path.hasPrefix("--") {
+                    options.replay.append(URL(fileURLWithPath: path))
+                    rest.removeFirst()
+                }
+                if options.replay.isEmpty { throw BenchError("replay needs .wav files") }
+            case "--fast":
+                options.fast = true
+            case "--words":
+                guard let value = rest.popFirst() else { throw BenchError("--words needs a file") }
+                options.words = value
             case "--engines":
                 guard let list = rest.popFirst() else { throw BenchError("--engines needs a list") }
                 options.engines = list.split(separator: ",").map(String.init)
@@ -73,8 +85,8 @@ actor Board {
 
     func setStatus(_ text: String) { status = text; dirty = true }
 
-    func update(_ u: Update) {
-        let t = Date().timeIntervalSince(started)
+    func update(_ u: Update, at time: Date) {
+        let t = time.timeIntervalSince(started)
         var row = rows[u.engine] ?? Row()
         if row.stable == u.stable, row.volatile == u.volatile, row.final == u.final { return }
         row.stable = u.stable
@@ -170,12 +182,15 @@ enum Terminal {
 
 // MARK: - Main
 
-func makeEngine(_ key: String, lang: Lang, publish: @escaping Publish) throws -> any Engine {
+func makeEngine(_ key: String, lang: Lang, wordsFile: String?, publish: @escaping Publish) throws -> any Engine {
+    let words = try wordsFile.map { try String(contentsOfFile: $0, encoding: .utf8)
+        .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty } } ?? []
     switch key {
-    case "apple": return Apple(locale: Locale(identifier: lang.locale), publish: publish)
-    case "whisper": return Engines.whisper(language: lang.rawValue, publish: publish)
-    case "parakeet": return Engines.parakeet(publish: publish)
-    case "nemotron": return Nemotron(locale: lang.locale, publish: publish)
+    case "apple": return Apple(locale: Locale(identifier: lang.locale), words: words, publish: publish)
+    case "whisper": return Engines.whisper(language: lang.rawValue, words: words, publish: publish)
+    case "parakeet": return Engines.parakeet(wordsFile: wordsFile, publish: publish)
+    case "nemotron": return Nemotron(locale: lang.locale, wordsFile: wordsFile, publish: publish)
     default: throw BenchError("unknown engine \(key); known: apple, whisper, parakeet, nemotron")
     }
 }
@@ -188,10 +203,14 @@ func run() async throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
     // Board needs the names, engines need the board: names come from a first pass.
-    let probe = try options.engines.map { try makeEngine($0, lang: options.lang, publish: { _ in }).name }
+    let probe = try options.engines.map { try makeEngine($0, lang: options.lang, wordsFile: options.words, publish: { _ in }).name }
     let board = try Board(order: probe, logURL: dir.appendingPathComponent("log.jsonl"))
-    let publish: Publish = { update in Task { await board.update(update) } }
-    let engines = try options.engines.map { try makeEngine($0, lang: options.lang, publish: publish) }
+    // stamped here, when the engine delivers, not when the board gets to it
+    let publish: Publish = { update in
+        let now = Date()
+        Task { await board.update(update, at: now) }
+    }
+    let engines = try options.engines.map { try makeEngine($0, lang: options.lang, wordsFile: options.words, publish: publish) }
 
     for engine in engines {
         print("loading \(engine.name) (first run downloads the model) ...")
@@ -220,18 +239,21 @@ func run() async throws {
         await board.setStatus("done, saved \(wav.lastPathComponent)")
     }
 
-    if let file = options.replay {
+    if !options.replay.isEmpty {
         // Replay: same pace as live, so the versions over time are comparable.
-        let samples = try Audio.read(file)
-        await board.begin(1)
-        await board.setStatus("replaying \(file.lastPathComponent)")
-        workers.forEach { $0.send(.begin) }
-        for start in stride(from: 0, to: samples.count, by: 1600) {
-            let chunk = Array(samples[start..<min(start + 1600, samples.count)])
-            workers.forEach { $0.send(.samples(chunk)) }
-            try await Task.sleep(for: .milliseconds(100))
+        // The log's utterance number is the file's position in the list.
+        for (index, file) in options.replay.enumerated() {
+            let samples = try Audio.read(file)
+            await board.begin(index + 1)
+            await board.setStatus("replaying \(file.lastPathComponent)")
+            workers.forEach { $0.send(.begin) }
+            for start in stride(from: 0, to: samples.count, by: 1600) {
+                let chunk = Array(samples[start..<min(start + 1600, samples.count)])
+                workers.forEach { $0.send(.samples(chunk)) }
+                if !options.fast { try await Task.sleep(for: .milliseconds(100)) }
+            }
+            try await finish(index + 1, samples)
         }
-        try await finish(1, samples)
         try await Task.sleep(for: .milliseconds(200))
         await board.drawIfDirty()
         painter.cancel()
