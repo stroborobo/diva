@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>de.stroborobo.asr-bench</string>
+    <key>CFBundleName</key>
+    <string>asr-bench</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>asr-bench listens to compare speech recognizers.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>asr-bench compares Apple's speech recognition with other recognizers.</string>
+</dict>
+</plist>
