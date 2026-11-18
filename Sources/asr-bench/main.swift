@@ -2,9 +2,11 @@ import AVFoundation
 import Foundation
 
 // Usage:
-//   asr-bench [--engines apple,whisper,parakeet,nemotron] [--lang en|de] [--out DIR]
+//   asr-bench [--engines apple,dictation,whisper,parakeet,nemotron] [--lang en|de] [--out DIR]
 //   asr-bench [--words FILE] ...   one term per line, given to every engine
+//     (apple ignores it: Apple reads word lists only in dictation)
 //   asr-bench [--prompt TEXT] ...  Whisper only: free text read as what came before
+//   asr-bench [--boost N] ...      Nemotron only: word list bonus per token (default 4.5)
 //   asr-bench replay FILE.wav... [--fast] [same options]   one utterance per file;
 //     --fast skips the live pace: right for final texts, wrong for timings
 // Live: space starts an utterance, space again ends it, q quits.
@@ -14,6 +16,7 @@ struct Options {
     var words: String?
     var fast = false
     var prompt: String?
+    var boost: Float?
     var engines = ["nemotron", "parakeet", "whisper", "apple"]
     var lang = Lang.en // in game Bo dictates English
     var out = "testdata/asr-bench"
@@ -32,6 +35,10 @@ struct Options {
             case "--prompt":
                 guard let value = rest.popFirst() else { throw BenchError("--prompt needs text") }
                 options.prompt = value
+            case "--boost":
+                guard let value = rest.popFirst(), let number = Float(value), number > 0
+                else { throw BenchError("--boost needs a positive number") }
+                options.boost = number
             case "--fast":
                 options.fast = true
             case "--words":
@@ -187,16 +194,17 @@ enum Terminal {
 
 // MARK: - Main
 
-func makeEngine(_ key: String, lang: Lang, wordsFile: String?, prompt: String?, publish: @escaping Publish) throws -> any Engine {
+func makeEngine(_ key: String, lang: Lang, wordsFile: String?, prompt: String?, boost: Float?, publish: @escaping Publish) throws -> any Engine {
     let words = try wordsFile.map { try String(contentsOfFile: $0, encoding: .utf8)
         .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         .filter { !$0.isEmpty } } ?? []
     switch key {
-    case "apple": return Apple(locale: Locale(identifier: lang.locale), words: words, publish: publish)
+    case "apple": return Apple(locale: Locale(identifier: lang.locale), dictation: false, words: words, publish: publish)
+    case "dictation": return Apple(locale: Locale(identifier: lang.locale), dictation: true, words: words, publish: publish)
     case "whisper": return Engines.whisper(language: lang.rawValue, prompt: prompt ?? words.joined(separator: ", "), publish: publish)
     case "parakeet": return Engines.parakeet(wordsFile: wordsFile, publish: publish)
-    case "nemotron": return Nemotron(locale: lang.locale, wordsFile: wordsFile, publish: publish)
-    default: throw BenchError("unknown engine \(key); known: apple, whisper, parakeet, nemotron")
+    case "nemotron": return Nemotron(locale: lang.locale, wordsFile: wordsFile, boost: boost, publish: publish)
+    default: throw BenchError("unknown engine \(key); known: apple, dictation, whisper, parakeet, nemotron")
     }
 }
 
@@ -208,14 +216,14 @@ func run() async throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
     // Board needs the names, engines need the board: names come from a first pass.
-    let probe = try options.engines.map { try makeEngine($0, lang: options.lang, wordsFile: options.words, prompt: options.prompt, publish: { _ in }).name }
+    let probe = try options.engines.map { try makeEngine($0, lang: options.lang, wordsFile: options.words, prompt: options.prompt, boost: options.boost, publish: { _ in }).name }
     let board = try Board(order: probe, logURL: dir.appendingPathComponent("log.jsonl"))
     // stamped here, when the engine delivers, not when the board gets to it
     let publish: Publish = { update in
         let now = Date()
         Task { await board.update(update, at: now) }
     }
-    let engines = try options.engines.map { try makeEngine($0, lang: options.lang, wordsFile: options.words, prompt: options.prompt, publish: publish) }
+    let engines = try options.engines.map { try makeEngine($0, lang: options.lang, wordsFile: options.words, prompt: options.prompt, boost: options.boost, publish: publish) }
 
     for engine in engines {
         print("loading \(engine.name) (first run downloads the model) ...")

@@ -187,11 +187,13 @@ actor Nemotron: Engine {
     private let manager = StreamingNemotronMultilingualAsrManager()
     private let locale: String
     private let wordsFile: String?
+    private let boost: Float?
     private let publish: Publish
 
-    init(locale: String, wordsFile: String?, publish: @escaping Publish) {
+    init(locale: String, wordsFile: String?, boost: Float?, publish: @escaping Publish) {
         self.locale = locale
         self.wordsFile = wordsFile
+        self.boost = boost
         self.publish = publish
     }
 
@@ -201,7 +203,12 @@ actor Nemotron: Engine {
         await manager.setLanguage(locale)
         if let wordsFile { // hotword biasing while decoding
             let vocabulary = try CustomVocabularyContext.loadVocabularyFile(at: URL(fileURLWithPath: wordsFile))
-            await manager.setCustomVocabulary(vocabulary.terms)
+            // A bonus per token that continues a listed term; FluidAudio's
+            // default is 4.5 (the file loader's weight 10 falls back to it).
+            let terms = vocabulary.terms.map { term in
+                boost.map { CustomVocabularyTerm(text: term.text, weight: $0, aliases: term.aliases) } ?? term
+            }
+            await manager.setCustomVocabulary(terms)
         }
     }
 
@@ -222,10 +229,12 @@ actor Nemotron: Engine {
 
 // MARK: - Apple SpeechAnalyzer
 
-/// Apple's on-device recognizer (macOS 26), not the classic dictation. One
-/// locale per transcriber.
+/// Apple's on-device recognizers (macOS 26), one locale each. The
+/// SpeechTranscriber model ignores contextual strings; only the
+/// DictationTranscriber reads them, so a word list needs `dictation`.
 actor Apple: Engine {
-    nonisolated let name = "Apple SpeechAnalyzer"
+    nonisolated let name: String
+    private let dictation: Bool
     private let locale: Locale
     private let words: [String]
     private let publish: Publish
@@ -237,21 +246,30 @@ actor Apple: Engine {
     private var finalized = ""
     private var volatile = ""
 
-    init(locale: Locale, words: [String], publish: @escaping Publish) {
+    init(locale: Locale, dictation: Bool, words: [String], publish: @escaping Publish) {
+        name = dictation ? "Apple DictationTranscriber" : "Apple SpeechAnalyzer"
+        self.dictation = dictation
         self.locale = locale
         self.words = words
         self.publish = publish
     }
 
-    private func transcriber() -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, transcriptionOptions: [],
-                          reportingOptions: [.volatileResults], attributeOptions: [])
+    /// The module plus a task that hands its results to `got`.
+    private func transcriber() -> (any SpeechModule, () -> Task<Void, Error>) {
+        if dictation {
+            let module = DictationTranscriber(locale: locale, preset: .progressiveShortDictation)
+            return (module, { Task { for try await r in module.results { await self.got(String(r.text.characters), final: r.isFinal) } } })
+        }
+        let module = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                       reportingOptions: [.volatileResults], attributeOptions: [])
+        return (module, { Task { for try await r in module.results { await self.got(String(r.text.characters), final: r.isFinal) } } })
     }
 
     func prepare() async throws {
-        guard await SpeechTranscriber.supportedLocales.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) })
-        else { throw BenchError("SpeechTranscriber does not support \(locale.identifier)") }
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber()]) {
+        let supported = dictation ? await DictationTranscriber.supportedLocales : await SpeechTranscriber.supportedLocales
+        guard supported.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) })
+        else { throw BenchError("\(name) does not support \(locale.identifier)") }
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber().0]) {
             try await request.downloadAndInstall()
         }
     }
@@ -259,7 +277,7 @@ actor Apple: Engine {
     func begin() async throws {
         finalized = ""
         volatile = ""
-        let module = transcriber()
+        let (module, listen) = transcriber()
         let analyzer = SpeechAnalyzer(modules: [module])
         if !words.isEmpty { // contextual strings: terms the model should prefer
             let context = AnalysisContext()
@@ -272,11 +290,7 @@ actor Apple: Engine {
         converter = AVAudioConverter(from: Audio.format16k, to: format)
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         input = continuation
-        results = Task {
-            for try await result in module.results {
-                self.got(String(result.text.characters), final: result.isFinal)
-            }
-        }
+        results = listen()
         try await analyzer.start(inputSequence: stream)
         self.analyzer = analyzer
     }
