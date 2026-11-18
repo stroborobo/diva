@@ -1,36 +1,43 @@
-# The single place for this project's commands; run from any shell.
-# Commands that need the project's tools run through $(NIX): directly in
-# its dev shell or a nix build, through `nix develop -c` anywhere else.
-# A nix build sets NIX_BUILD_TOP without IN_NIX_SHELL; `nix develop` sets
-# both, also another flake's, so only DEVSHELL marks this one's shell.
-NIX := $(if $(or $(filter diva,$(DEVSHELL)),$(if $(IN_NIX_SHELL),,$(NIX_BUILD_TOP))),,nix develop -c)
+# Single entry point. `make install` builds, signs and installs Diva into
+# /Applications; Diva copies its input method into ~/Library/Input Methods
+# itself when it starts.
+APP := build/Diva.app
+IME := $(APP)/Contents/Resources/DivaIME.app
+DEST := /Applications/Diva.app
+# A stable signature keeps the microphone permission across rebuilds; an
+# ad-hoc one changes with every build and macOS would ask again.
+IDENTITY ?= Apple Development
+# Every build is newer than the one before, so Diva replaces an older input method.
+BUILD := $(shell date +%Y%m%d%H%M%S)
 
-.PHONY: test clean
+.PHONY: build test install uninstall
 
-# Every test of the project. Loud until the first test exists.
 test:
-	@echo "make test: no tests yet; add them to this target" >&2; exit 1
+	swift test
 
-# Removes every build product and generated output, probes included;
-# fetched sources stay, so a rebuild needs no network. `-r` only for
-# real directories, never for links (`rm -rf link/` deletes the target).
-clean:
+build:
+	swift build -c release
+	rm -rf $(APP)
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(IME)/Contents/MacOS $(IME)/Contents/Resources
+	cp .build/release/Diva $(APP)/Contents/MacOS/Diva
+	sed 's/__BUILD__/$(BUILD)/' Resources/Diva-Info.plist > $(APP)/Contents/Info.plist
+	-cp -R .build/release/*.bundle $(APP)/Contents/Resources/
+	cp .build/release/DivaIME $(IME)/Contents/MacOS/DivaIME
+	sed 's/__BUILD__/$(BUILD)/' Resources/DivaIME-Info.plist > $(IME)/Contents/Info.plist
+	sips --setProperty format tiff --resampleHeightWidth 16 16 \
+		/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns \
+		--out $(IME)/Contents/Resources/icon.tiff >/dev/null
+	codesign --force --sign "$(IDENTITY)" $(IME)
+	codesign --force --sign "$(IDENTITY)" $(APP)
+	codesign --verify --strict $(APP)
 
-# Suggestions; take what the project needs, delete the rest.
-#
-# Build with the project's own toolchain, into a real file target, so
-# make rebuilds only when a source changed:
-# build/<name>: $(SOURCES)
-# 	$(NIX) <toolchain> build ...
-#
-# Install what was built, for a project put to use by a command.
-# PREFIX lets a packager (Nix: PREFIX=$out) install elsewhere:
-# PREFIX ?= $(HOME)/.local
-# install: build/<name>
-# 	install -d $(DESTDIR)$(PREFIX)/bin
-# 	install -m 755 build/<name> $(DESTDIR)$(PREFIX)/bin/
-#
-# A macOS app instead: replace a running copy, then open it.
-# install: build/<Name>.app
-# 	osascript -e 'quit app id "<bundle id>"' 2>/dev/null || true
-# 	rm -rf /Applications/<Name>.app && ditto build/<Name>.app /Applications/<Name>.app
+install: build
+	-pkill -x Diva
+	rm -rf "$(DEST)"
+	cp -R $(APP) "$(DEST)"
+	open "$(DEST)"
+
+uninstall:
+	-pkill -x Diva
+	-pkill -x DivaIME
+	rm -rf "$(DEST)" "$(HOME)/Library/Input Methods/DivaIME.app"
