@@ -22,3 +22,10 @@ Engines: `parakeet`, `nemotron`, `whisper`, `apple`, `dictation`. Options:
 (Whisper), `--boost N` (Nemotron), `--out DIR` (default
 `testdata/asr-bench`, gitignored). Build with the system toolchain, not
 under `direnv exec`.
+
+## ime-spike
+
+Experiment: an input method that replaces its marked text on its own
+timer, the way live dictation would. `make -C ime-spike install`, then add
+"Diva Spike" under System Settings → Keyboard → Input Sources and press
+`d` in a text field while it is active.
