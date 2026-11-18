@@ -58,18 +58,27 @@
 -- Technique (decided): a menu-bar-only app (no Dock icon); the input
 --   method is built with InputMethodKit and shows the text as marked
 --   text; speech recognition is Parakeet v3 through FluidAudio (exact
---   0.18.3), streamed through its sliding-window manager, whose cost
---   does not grow with the length of a dictation (yardstick 2). The
---   recognizer decides what is confirmed; Diva only follows it. The
---   model stays loaded until quit.
+--   0.18.3) and its plain AsrManager. Diva windows the audio itself: it
+--   decodes the audio since the last confirmed word again and again and
+--   confirms the older words once that stretch gets long, so the cost
+--   does not grow with the length of a dictation (yardstick 2).
+--   FluidAudio's own sliding-window manager is not used: it shows no
+--   text before its first window is full (7-14 s, tested in the build).
+--   The model stays loaded until quit.
+--   The field check needs no Accessibility: Diva switches to its input
+--   source and waits for its input method to attach to a field.
 -- Open: how the app passes text to the input method; where and in which
 --   format the profiles are stored; how the hotkey is registered, as
 --   long as Telekin's synthetic presses fire it and it needs no
---   permission (a global hotkey like other apps', e.g. Alfred's).
+--   permission (a global hotkey like other apps', e.g. Alfred's); the
+--   window sizes for confirming (the build uses about 8 s, keeping the
+--   newest 3 s marked).
 -- Fixed:
 --   - Purpose, Yardstick, Failure and Delivery above
 --   - What I say stays on the Mac: sound and recognized text go only into
---     the text field I dictate into; Diva sends none of it anywhere else.
+--     the text field I dictate into, passed locally between Diva's own
+--     parts (app and input method); none of it goes to an internet
+--     service or anywhere off the Mac.
 --     Downloading models (the first one, updates, another model) is
 --     allowed at any time; nothing I said goes with it.
 --   - The text is live in the field (marked text of an input method), not
@@ -157,6 +166,11 @@ config {
     -- Time the app needs after Return before start, e.g. for WoW to open
     -- its chat field, before Diva looks for the focused text field.
     field_check_after: Duration = 150.milliseconds
+    -- How long Diva waits for its input method to attach to a field.
+    field_attach_timeout: Duration = 300.milliseconds
+    -- Audio before the first recognized text replaces the "…": shorter
+    -- stretches are mostly an unfinished first word and flicker.
+    first_text_after_audio: Duration = 1500.milliseconds
 }
 
 ------------------------------------------------------------
@@ -179,9 +193,11 @@ rule AppStarts {
             or not input_source_ready:
             SettingsShown()
 
-    -- At start Diva installs and enables its own input source itself if it
-    -- isn't (also after I removed it in System Settings); it then shows in
-    -- my input source list. input_source_ready reports the result. Diva
+    -- At start Diva installs and registers its input method if it is
+    -- missing or older. macOS doesn't let an app enable an input source
+    -- itself (tested on macOS 27.2): I add "Diva" once under System
+    -- Settings, Keyboard, Text Input, Input Sources; input_source_ready says
+    -- whether I did. Diva
     -- downloads nothing and asks for nothing on its own: when something is
     -- missing it opens the settings window, which says what and offers a
     -- button for it.
@@ -249,6 +265,22 @@ rule MicrophoneChanges {
     -- restart.
 }
 
+rule OpenInputSourceSettings {
+    when: OpenInputSourceSettings(user)
+    requires: not app.input_source_ready
+    ensures: SystemSettingsOpened(pane: keyboard)
+}
+
+rule InputSourceChanges {
+    when: InputSourceChecked(ready, failure?)
+    requires: ready != app.input_source_ready
+    ensures:
+        app.input_source_ready = ready
+        app.input_source_failure = failure
+
+    -- Checked at the same moments as the microphone.
+}
+
 rule AccessibilityChanges {
     when: AccessibilityChecked(granted)
     requires: granted != app.accessibility
@@ -263,8 +295,9 @@ rule AccessibilityChanges {
 
 -- The hotkey while nothing runs and Diva is ready. A profile's Return
 -- before start is pressed first (in WoW it opens the chat); only
--- field_check_after later does Diva look for the focused text field.
--- No target app (target_bundle_id null) means no profile.
+-- field_check_after later does Diva look for the focused text field: it
+-- switches to its own input source and waits up to field_attach_timeout
+-- for its input method to attach to a field (FieldChecked). No target app (target_bundle_id null) means no profile.
 rule HotkeyStartsDictation {
     when: HotkeyPressedToStart(target_bundle_id?, active_input_source)
     let profile = Profile{bundle_id: target_bundle_id}
@@ -287,6 +320,7 @@ rule HotkeyStartsDictation {
         if exists profile and profile.return_before_start:
             ReturnPressed()
         FieldCheckRequested(after: config.field_check_after)
+        InputSourceSwitchedToDiva()
 }
 
 rule HotkeyRefused {
@@ -319,8 +353,12 @@ rule FieldFound {
     requires: has_text_field
     ensures:
         d.status = listening
-        InputSourceSwitchedToDiva()
+        d.marked = "…"
+        MarkedTextShown(d, "…")
         ListeningStarted(d)
+
+    -- The "…" shows at once that Diva listens; the first recognized text
+    -- replaces it.
 }
 
 rule NoFieldFound {
@@ -329,6 +367,7 @@ rule NoFieldFound {
     requires: not app.quitting
     requires: not has_text_field
     ensures:
+        InputSourceRestored(d.previous_input_source)
         WarningTonePlayed()
         DictationRefused(reason: no_text_field)
         not exists d
@@ -343,6 +382,7 @@ rule FieldCheckedWhileQuitting {
     requires: app.quitting
     ensures:
         not exists d
+        InputSourceRestored(d.previous_input_source)
         DivaQuit()
 
     -- Nothing was heard yet, so nothing is lost.
@@ -352,8 +392,9 @@ rule FieldCheckedWhileQuitting {
 -- change completely. Confirmed text beyond what is committed is committed
 -- into the field at once; the rest stays marked.
 rule TextHeard {
-    when: TextRecognized(d, confirmed, volatile)
+    when: TextRecognized(d, confirmed, volatile, audio_heard)
     requires: d.status = listening
+    requires: audio_heard >= config.first_text_after_audio
     ensures:
         if confirmed.length > d.committed.length:
             TextCommittedIntoField(d, confirmed.substring(d.committed.length))
@@ -365,11 +406,8 @@ rule TextHeard {
     -- report a confirmed text that doesn't extend the committed one, Diva
     -- commits nothing new from it.
 
-    @guidance
-        -- FluidAudio's sliding window confirms by time, not by silence
-        -- (from about 10 s of audio with its defaults), so a short chat
-        -- line stays marked until stop. The spike in ime-spike/ re-decoded
-        -- everything and slowed down with length.
+    -- Earlier recognitions are ignored, so the "…" stays until then. A
+    -- short chat line stays marked until stop.
 }
 
 rule HotkeyStopsDictation {
@@ -530,6 +568,7 @@ surface Settings {
         RetryModel(user)
         RequestMicrophone(user)
         OpenAccessibilitySettings(user)
+        OpenInputSourceSettings(user)
         AddProfile(user, bundle_id, name)
         for p in Profiles:
             ChangeProfile(user, p, return_before_start, return_after_commit, language?)
@@ -539,7 +578,9 @@ surface Settings {
     -- is missing, a button: model ("Herunterladen", or "Erneut versuchen"
     -- with the reason), microphone ("Freigeben"), Accessibility
     -- ("Systemeinstellungen öffnen"; needed only for the Return keys),
-    -- input source (state and reason). Below, one row per profile: name,
+    -- input source (while missing, it says plainly: add "Diva" under
+    -- Keyboard, Text Input, Input Sources; button "Tastatur-Einstellungen
+    -- öffnen"). Below, one row per profile: name,
     -- "Return vorher", "Return nachher", a language menu ("automatisch"
     -- plus the recognizer's languages); "+" and "–" below. No styling
     -- effort.
@@ -554,12 +595,13 @@ surface SystemEvents {
         ModelLoadFailed(reason)
         MicrophoneChecked(state)
         AccessibilityChecked(granted)
+        InputSourceChecked(ready, failure?)
         HotkeyPressedToStart(target_bundle_id?, active_input_source)
         for d in app.current:
             FieldChecked(d, has_text_field)
             HotkeyPressedToStop(d)
             FocusLeft(d)
-            TextRecognized(d, confirmed, volatile)
+            TextRecognized(d, confirmed, volatile, audio_heard)
             FinalTextRecognized(d, rest)
 
     -- The hotkey is global and fires on synthetic key presses too (Telekin
