@@ -65,7 +65,10 @@ what is still to check by hand (World of Warcraft with Telekin).
 - has_text_field is decided by switching to Diva's input source and waiting
   up to 300 ms for the input method to attach to a field; the source goes
   back when none does. This needs no Accessibility.
-- Streaming uses FluidAudio's `SlidingWindowAsrConfig.streaming`
-  (1 s hypothesis chunks, so the first text stands after about 1 s; the
-  default config would take 2 s).
+- Recognizer: FluidAudio's `SlidingWindowAsrManager` shows no text before
+  its first window is full (7 to 13 s; `probe/sliding-window`), which breaks
+  the yardstick (text after about 1 s). Diva windows itself on `AsrManager`:
+  it decodes the audio since the last confirmed word again and again and
+  confirms words that ended 3 s before the end once the segment is 8 s long
+  (`DivaCore.Segmenter`; `probe/windowed`). A required spec update.
 - Keys typed while Diva dictates are swallowed by the input method.
