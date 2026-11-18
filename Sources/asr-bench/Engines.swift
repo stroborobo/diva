@@ -155,18 +155,25 @@ actor WhisperBox {
     }
 
     func load() async throws {
-        let pipe = try await WhisperKit(WhisperKitConfig(model: "openai_whisper-large-v3-v20240930_turbo_632MB"))
-        if !prompt.isEmpty, let tokenizer = pipe.tokenizer {
-            let begin = tokenizer.specialTokens.specialTokenBegin
-            options.promptTokens = tokenizer.encode(text: " " + prompt)
-                .filter { $0 < begin }
-        }
-        self.pipe = pipe
+        pipe = try await WhisperKit(WhisperKitConfig(model: "openai_whisper-large-v3-v20240930_turbo_632MB"))
+    }
+
+    /// The tokenizer only exists after the first transcription, not after
+    /// loading, so the prompt is encoded as soon as it shows up.
+    private func applyPrompt() {
+        guard !prompt.isEmpty, options.promptTokens == nil, let tokenizer = pipe?.tokenizer else { return }
+        let begin = tokenizer.specialTokens.specialTokenBegin
+        options.promptTokens = tokenizer.encode(text: " " + prompt).filter { $0 < begin }
     }
 
     func decode(_ samples: [Float]) async throws -> String {
         guard let pipe else { return "" }
+        applyPrompt()
         let results = try await pipe.transcribe(audioArray: samples, decodeOptions: options)
+        applyPrompt() // the warm-up run in prepare() makes it available for every real one
+        if !prompt.isEmpty, options.promptTokens?.isEmpty ?? true {
+            throw BenchError("Whisper prompt could not be encoded; no tokenizer")
+        }
         return results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }
 }
