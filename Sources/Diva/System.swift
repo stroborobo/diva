@@ -127,12 +127,16 @@ enum InputSource {
             return (false, error.localizedDescription)
         }
         guard let source = diva() else { return (false, "macOS kennt die Eingabequelle nicht") }
-        if (property(source, kTISPropertyInputSourceIsEnabled) as? Bool) != true {
-            let status = TISEnableInputSource(source)
-            guard status == noErr else { return (false, "TISEnableInputSource: \(status)") }
+        // TISEnableInputSource answers noErr for a third-party input method
+        // but changes nothing (macOS 27.2, probe/tis-enable); it is tried
+        // anyway, and enabled-ness is read from the list of enabled sources.
+        func enabled() -> Bool {
+            !((TISCreateInputSourceList([kTISPropertyBundleID: Wire.imeBundleID] as CFDictionary, false)?
+                .takeRetainedValue() as? [TISInputSource]) ?? []).isEmpty
         }
-        let enabled = (property(source, kTISPropertyInputSourceIsEnabled) as? Bool) == true
-        return enabled ? (true, nil) : (false, "in den Systemeinstellungen unter Tastatur → Eingabequellen einschalten")
+        if !enabled() { TISEnableInputSource(source) }
+        return enabled() ? (true, nil)
+            : (false, "Systemeinstellungen → Tastatur → Texteingabe → Eingabequellen → „Diva“ hinzufügen")
     }
 }
 
@@ -142,6 +146,7 @@ enum InputSource {
 /// so they run off the main thread.
 final class IMEPort: @unchecked Sendable {
     private let queue = DispatchQueue(label: "diva.ime.port")
+    private var port: CFMessagePort? // must stay alive: a released port is invalidated
     nonisolated(unsafe) private static var onFocusLost: (@MainActor () -> Void)?
 
     func listen(onFocusLost: @escaping @MainActor () -> Void) {
@@ -152,9 +157,8 @@ final class IMEPort: @unchecked Sendable {
             }
             return nil
         }
-        if let port = CFMessagePortCreateLocal(nil, Wire.appPort as CFString, callback, nil, nil) {
-            CFMessagePortSetDispatchQueue(port, .main)
-        }
+        port = CFMessagePortCreateLocal(nil, Wire.appPort as CFString, callback, nil, nil)
+        if let port { CFMessagePortSetDispatchQueue(port, .main) }
     }
 
     @discardableResult
