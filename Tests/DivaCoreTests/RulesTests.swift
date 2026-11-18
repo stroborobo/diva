@@ -1,0 +1,142 @@
+import XCTest
+@testable import DivaCore
+
+final class RulesTests: XCTestCase {
+    private func ready(profiles: [Profile] = []) -> AppState {
+        var s = AppState(ownBundleID: "de.stroborobo.Diva", profiles: profiles)
+        s.model = .ready; s.microphone = .granted; s.accessibility = true; s.inputSourceReady = true
+        return s
+    }
+    private let wow = Profile(bundleID: "wow", name: "WoW", returnBeforeStart: true,
+                              returnAfterCommit: true, language: "en")
+    private func run(_ s: AppState, _ events: [Event]) -> (AppState, [Effect]) {
+        events.reduce((s, [Effect]())) { acc, e in
+            let (n, fx) = reduce(acc.0, e); return (n, acc.1 + fx)
+        }
+    }
+    private func listening(_ p: [Profile] = []) -> AppState {
+        run(ready(profiles: p), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de"),
+                                 .fieldChecked(hasTextField: true)]).0
+    }
+
+    func testStartPressesReturnThenChecksField() {
+        let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de")])
+        XCTAssertEqual(s.dictation?.status, .starting)
+        XCTAssertEqual(fx, [.returnPressed, .fieldCheckRequested(after: .milliseconds(150))])
+    }
+
+    func testFieldFoundSwitchesAndListens() {
+        let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de"),
+                                                   .fieldChecked(hasTextField: true)])
+        XCTAssertEqual(s.dictation?.status, .listening)
+        XCTAssertEqual(fx.suffix(2), [.inputSourceSwitchedToDiva, .listeningStarted(language: "en")])
+    }
+
+    func testNoFieldRefusesWithoutReturnAfter() {
+        let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de"),
+                                                   .fieldChecked(hasTextField: false)])
+        XCTAssertNil(s.dictation)
+        XCTAssertEqual(fx.suffix(2), [.warningTonePlayed, .dictationRefused(.noTextField)])
+        XCTAssertEqual(fx.filter { $0 == .returnPressed }.count, 1)
+    }
+
+    func testRefusalReasonsInOrder() {
+        var s = ready(); s.model = .loading
+        XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1,
+                       [.warningTonePlayed, .dictationRefused(.modelNotReady)])
+        s = ready(); s.microphone = .undecided
+        XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1.last,
+                       .dictationRefused(.noMicrophone))
+        s = ready(); s.inputSourceReady = false
+        XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1.last,
+                       .dictationRefused(.noInputSource))
+    }
+
+    func testAccessibilityOnlyNeededForReturnProfiles() {
+        var s = ready(profiles: [wow, Profile(bundleID: "plain", name: "P")]); s.accessibility = false
+        XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")]).1.last,
+                       .dictationRefused(.noAccessibility))
+        XCTAssertNotNil(run(s, [.hotkeyPressed(targetBundleID: "plain", activeInputSource: "x")]).0.dictation)
+        XCTAssertNotNil(run(s, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).0.dictation)
+    }
+
+    func testConfirmedCommitsOnlyNewPartAndMarkedFollows() {
+        var (s, fx) = run(listening(), [.textRecognized(confirmed: "Hello", volatile: " wor")])
+        XCTAssertEqual(fx, [.textCommittedIntoField("Hello"), .markedTextShown(" wor")])
+        (s, fx) = run(s, [.textRecognized(confirmed: "Hello world", volatile: " x")])
+        XCTAssertEqual(fx, [.textCommittedIntoField(" world"), .markedTextShown(" x")])
+        XCTAssertEqual(s.dictation?.committed, "Hello world")
+    }
+
+    func testNonExtendingConfirmedCommitsNothing() {
+        let s = run(listening(), [.textRecognized(confirmed: "Hello", volatile: "")]).0
+        let (n, fx) = run(s, [.textRecognized(confirmed: "Jelly", volatile: "v")])
+        XCTAssertEqual(fx, [.markedTextShown("v")])
+        XCTAssertEqual(n.dictation?.committed, "Hello")
+    }
+
+    func testStopThenCommitOrderAndReturnEvenIfEmpty() {
+        let s = listening([wow])
+        let (n, fx) = run(s, [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")])
+        XCTAssertEqual(fx, [.finalRecognitionRequested])
+        let (e, fx2) = run(n, [.finalTextRecognized(rest: "")])
+        XCTAssertEqual(fx2, [.textCommittedIntoField(""), .inputSourceRestored("de"), .returnPressed])
+        XCTAssertNil(e.dictation)
+    }
+
+    func testHotkeyIgnoredWhileStartingAndCommitting() {
+        let starting = run(ready(), [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).0
+        XCTAssertTrue(run(starting, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1.isEmpty)
+        let committing = run(listening(), [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).0
+        XCTAssertTrue(run(committing, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1.isEmpty)
+    }
+
+    func testFocusLeftCommitsMarkedRestoresNoReturn() {
+        let s = run(listening([wow]), [.textRecognized(confirmed: "", volatile: "abc")]).0
+        let (n, fx) = run(s, [.focusLeft])
+        XCTAssertEqual(fx, [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .recognitionDiscarded])
+        XCTAssertNil(n.dictation)
+    }
+
+    func testQuitWhileListeningWaitsForCommit() {
+        let (s, fx) = run(listening(), [.quit])
+        XCTAssertEqual(fx, [.finalRecognitionRequested])
+        XCTAssertTrue(s.quitting)
+        XCTAssertEqual(run(s, [.finalTextRecognized(rest: "x")]).1.last, .quit)
+    }
+
+    func testQuitWhileStartingDropsOnFieldCheck() {
+        let s = run(ready(), [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x"), .quit]).0
+        let (n, fx) = run(s, [.fieldChecked(hasTextField: true)])
+        XCTAssertEqual(fx, [.quit]); XCTAssertNil(n.dictation)
+    }
+
+    func testQuitIdle() { XCTAssertEqual(run(ready(), [.quit]).1, [.quit]) }
+
+    func testAppStartOpensSettingsWhenSomethingMissing() {
+        let (s, fx) = reduce(AppState(ownBundleID: "x"), .appStarted(modelOnDisk: false, microphone: .undecided,
+                             accessibility: false, inputSourceReady: true, inputSourceFailure: nil))
+        XCTAssertEqual(s.model, .missing); XCTAssertEqual(fx, [.settingsShown])
+        let (t, fx2) = reduce(AppState(ownBundleID: "x"), .appStarted(modelOnDisk: true, microphone: .granted,
+                             accessibility: true, inputSourceReady: true, inputSourceFailure: nil))
+        XCTAssertEqual(t.model, .loading); XCTAssertEqual(fx2, [.modelLoadRequested])
+    }
+
+    func testModelRetryAndDownload() {
+        var s = AppState(ownBundleID: "x")
+        XCTAssertEqual(run(s, [.downloadModel]).1, [.modelLoadRequested])
+        s.model = .failed("net")
+        XCTAssertEqual(run(s, [.retryModel]).1, [.modelLoadRequested])
+        XCTAssertTrue(run(s, [.downloadModel]).1.isEmpty)
+    }
+
+    func testProfiles() {
+        var s = AppState(ownBundleID: "me")
+        s = run(s, [.addProfile(bundleID: "me", name: "Diva"), .addProfile(bundleID: "a", name: "A"),
+                    .addProfile(bundleID: "a", name: "A2")]).0
+        XCTAssertEqual(s.profiles.map(\.bundleID), ["a"])
+        s = run(s, [.changeProfile(bundleID: "a", returnBeforeStart: true, returnAfterCommit: false, language: "de")]).0
+        XCTAssertEqual(s.profiles[0].language, "de")
+        XCTAssertTrue(run(s, [.removeProfile(bundleID: "a")]).0.profiles.isEmpty)
+    }
+}

@@ -1,0 +1,253 @@
+// The spec's rules as one pure function: (state, event) -> (state, effects).
+// Nothing here touches macOS; the app turns effects into actions and system
+// reports into events.
+import Foundation
+
+public enum ModelState: Equatable, Sendable {
+    case missing, loading, ready
+    case failed(String)
+}
+
+public enum MicrophoneState: Equatable, Sendable { case granted, missing, undecided }
+
+public enum DictationStatus: Equatable, Sendable { case starting, listening, committing }
+
+public enum RefuseReason: Equatable, Sendable {
+    case modelNotReady, noMicrophone, noAccessibility, noInputSource, noTextField
+}
+
+public enum SettingsPane: Equatable, Sendable { case microphone, accessibility }
+
+public struct Profile: Codable, Equatable, Sendable {
+    public var bundleID: String
+    public var name: String
+    public var returnBeforeStart: Bool
+    public var returnAfterCommit: Bool
+    public var language: String?
+
+    public init(bundleID: String, name: String, returnBeforeStart: Bool = false,
+                returnAfterCommit: Bool = false, language: String? = nil) {
+        self.bundleID = bundleID
+        self.name = name
+        self.returnBeforeStart = returnBeforeStart
+        self.returnAfterCommit = returnAfterCommit
+        self.language = language
+    }
+
+    var pressesReturn: Bool { returnBeforeStart || returnAfterCommit }
+}
+
+public struct Dictation: Equatable, Sendable {
+    public var targetBundleID: String?
+    public var language: String?
+    public var status: DictationStatus
+    public var previousInputSource: String
+    public var committed: String
+    public var marked: String
+}
+
+public struct AppState: Equatable, Sendable {
+    public var model: ModelState = .missing
+    public var microphone: MicrophoneState = .undecided
+    public var accessibility = false
+    public var inputSourceReady = false
+    public var inputSourceFailure: String?
+    public var ownBundleID: String
+    public var quitting = false
+    public var profiles: [Profile] = []
+    public var dictation: Dictation?
+
+    public init(ownBundleID: String, profiles: [Profile] = []) {
+        self.ownBundleID = ownBundleID
+        self.profiles = profiles
+    }
+}
+
+public enum Event: Equatable, Sendable {
+    case appStarted(modelOnDisk: Bool, microphone: MicrophoneState, accessibility: Bool,
+                    inputSourceReady: Bool, inputSourceFailure: String?)
+    case downloadModel, retryModel
+    case modelLoaded
+    case modelLoadFailed(String)
+    case requestMicrophone, openAccessibilitySettings
+    case microphoneChecked(MicrophoneState)
+    case accessibilityChecked(Bool)
+    case inputSourceChecked(ready: Bool, failure: String?)
+    /// The one global hotkey; start or stop depends on the state.
+    case hotkeyPressed(targetBundleID: String?, activeInputSource: String)
+    case fieldChecked(hasTextField: Bool)
+    case textRecognized(confirmed: String, volatile: String)
+    case finalTextRecognized(rest: String)
+    case focusLeft
+    case addProfile(bundleID: String, name: String)
+    case changeProfile(bundleID: String, returnBeforeStart: Bool, returnAfterCommit: Bool, language: String?)
+    case removeProfile(bundleID: String)
+    case quit
+}
+
+public enum Effect: Equatable, Sendable {
+    case modelLoadRequested
+    case settingsShown
+    case microphoneRequested
+    case systemSettingsOpened(SettingsPane)
+    case returnPressed
+    case fieldCheckRequested(after: Duration)
+    case inputSourceSwitchedToDiva
+    case listeningStarted(language: String?)
+    case warningTonePlayed
+    case dictationRefused(RefuseReason)
+    case textCommittedIntoField(String)
+    case markedTextShown(String)
+    case finalRecognitionRequested
+    case inputSourceRestored(String)
+    case recognitionDiscarded
+    case quit
+}
+
+public let fieldCheckAfter: Duration = .milliseconds(150)
+
+extension AppState {
+    public func profile(for bundleID: String?) -> Profile? {
+        guard let bundleID else { return nil }
+        return profiles.first { $0.bundleID == bundleID }
+    }
+
+    /// Why the hotkey would be refused right now; nil when Diva is ready.
+    func refusal(for profile: Profile?) -> RefuseReason? {
+        if model != .ready { return .modelNotReady }
+        if microphone != .granted { return .noMicrophone }
+        if !inputSourceReady { return .noInputSource }
+        if (profile?.pressesReturn ?? false) && !accessibility { return .noAccessibility }
+        return nil
+    }
+}
+
+public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
+    var s = state
+    var fx: [Effect] = []
+
+    switch event {
+    case let .appStarted(onDisk, microphone, accessibility, inputSourceReady, failure):
+        s.model = onDisk ? .loading : .missing
+        s.microphone = microphone
+        s.accessibility = accessibility
+        s.inputSourceReady = inputSourceReady
+        s.inputSourceFailure = failure
+        s.quitting = false
+        if onDisk { fx.append(.modelLoadRequested) }
+        if !onDisk || microphone != .granted || !accessibility || !inputSourceReady {
+            fx.append(.settingsShown)
+        }
+
+    case .downloadModel:
+        if s.model == .missing { s.model = .loading; fx.append(.modelLoadRequested) }
+
+    case .retryModel:
+        if case .failed = s.model { s.model = .loading; fx.append(.modelLoadRequested) }
+
+    case .modelLoaded:
+        s.model = .ready
+
+    case let .modelLoadFailed(reason):
+        s.model = .failed(reason)
+
+    case .requestMicrophone:
+        switch s.microphone {
+        case .undecided: fx.append(.microphoneRequested)
+        case .missing: fx.append(.systemSettingsOpened(.microphone))
+        case .granted: break
+        }
+
+    case .openAccessibilitySettings:
+        if !s.accessibility { fx.append(.systemSettingsOpened(.accessibility)) }
+
+    case let .microphoneChecked(m): s.microphone = m
+    case let .accessibilityChecked(g): s.accessibility = g
+    case let .inputSourceChecked(ready, failure):
+        s.inputSourceReady = ready
+        s.inputSourceFailure = failure
+
+    case let .hotkeyPressed(target, active):
+        if let d = s.dictation {
+            // Stop only while listening; starting and committing ignore it.
+            if d.status == .listening {
+                s.dictation?.status = .committing
+                fx.append(.finalRecognitionRequested)
+            }
+            break
+        }
+        let profile = s.profile(for: target)
+        if let reason = s.refusal(for: profile) {
+            fx += [.warningTonePlayed, .dictationRefused(reason)]
+            break
+        }
+        s.dictation = Dictation(targetBundleID: target, language: profile?.language,
+                                status: .starting, previousInputSource: active,
+                                committed: "", marked: "")
+        if profile?.returnBeforeStart == true { fx.append(.returnPressed) }
+        fx.append(.fieldCheckRequested(after: fieldCheckAfter))
+
+    case let .fieldChecked(hasField):
+        guard let d = s.dictation, d.status == .starting else { break }
+        if s.quitting {
+            s.dictation = nil
+            fx.append(.quit)
+        } else if hasField {
+            s.dictation?.status = .listening
+            fx += [.inputSourceSwitchedToDiva, .listeningStarted(language: d.language)]
+        } else {
+            s.dictation = nil
+            fx += [.warningTonePlayed, .dictationRefused(.noTextField)]
+        }
+
+    case let .textRecognized(confirmed, volatile):
+        guard var d = s.dictation, d.status == .listening else { break }
+        // Text in the field is never taken back: a confirmed text that does
+        // not extend the committed one commits nothing.
+        if confirmed.count > d.committed.count, confirmed.hasPrefix(d.committed) {
+            fx.append(.textCommittedIntoField(String(confirmed.dropFirst(d.committed.count))))
+            d.committed = confirmed
+        }
+        d.marked = volatile
+        fx.append(.markedTextShown(volatile))
+        s.dictation = d
+
+    case let .finalTextRecognized(rest):
+        guard let d = s.dictation, d.status == .committing else { break }
+        fx += [.textCommittedIntoField(rest), .inputSourceRestored(d.previousInputSource)]
+        if s.profile(for: d.targetBundleID)?.returnAfterCommit == true { fx.append(.returnPressed) }
+        s.dictation = nil
+        if s.quitting { fx.append(.quit) }
+
+    case .focusLeft:
+        guard let d = s.dictation, d.status != .committing else { break }
+        if d.status == .listening { fx.append(.textCommittedIntoField(d.marked)) }
+        fx += [.inputSourceRestored(d.previousInputSource), .recognitionDiscarded]
+        s.dictation = nil
+        if s.quitting { fx.append(.quit) }
+
+    case let .addProfile(bundleID, name):
+        guard bundleID != s.ownBundleID, !s.profiles.contains(where: { $0.bundleID == bundleID })
+        else { break }
+        s.profiles.append(Profile(bundleID: bundleID, name: name))
+
+    case let .changeProfile(bundleID, before, after, language):
+        if let i = s.profiles.firstIndex(where: { $0.bundleID == bundleID }) {
+            s.profiles[i].returnBeforeStart = before
+            s.profiles[i].returnAfterCommit = after
+            s.profiles[i].language = language
+        }
+
+    case let .removeProfile(bundleID):
+        s.profiles.removeAll { $0.bundleID == bundleID }
+
+    case .quit:
+        guard let d = s.dictation else { fx.append(.quit); break }
+        s.quitting = true
+        if d.status == .listening {
+            s.dictation?.status = .committing
+            fx.append(.finalRecognitionRequested)
+        }
+    }
+    return (s, fx)
+}
