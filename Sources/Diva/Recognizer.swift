@@ -1,14 +1,22 @@
-// Parakeet v3 through FluidAudio's sliding-window manager: the models stay
-// loaded; each dictation gets its own manager (the language hint is part of
-// its config) and its own microphone tap.
+// Parakeet v3 (FluidAudio's AsrManager, models loaded once). FluidAudio's
+// SlidingWindowAsrManager shows no text before its first window is full
+// (about 7 s of audio even with small chunks, see probe/sliding-window), so
+// Diva windows itself: the audio since the last confirmed word is decoded
+// again every time the decoder keeps up (first text after about 1 s), and
+// words are confirmed by DivaCore.Segmenter, so the cost stays bounded.
 import AVFoundation
+import DivaCore
 import FluidAudio
 
 actor Recognizer {
     private var models: AsrModels?
-    private var manager: SlidingWindowAsrManager?
+    private var asr: AsrManager?
     private var engine: AVAudioEngine?
-    private var pump: Task<Void, Never>?
+    private var loop: Task<Void, Never>?
+    private let buffer = SampleBuffer()
+    private var confirmed: [Word] = []
+    private var volatile: [Word] = []
+    private var language: Language?
 
     nonisolated static func modelOnDisk() -> Bool {
         AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3))
@@ -16,65 +24,109 @@ actor Recognizer {
 
     nonisolated static var languages: [Language] { Language.allCases }
 
-    /// Downloads the model first when it isn't on the Mac.
+    /// Downloads the model first when it isn't on the Mac; the warm-up
+    /// compiles the CoreML graph so the first dictation is not slow.
     func load() async throws {
-        models = try await AsrModels.downloadAndLoad(version: .v3)
+        let models = try await AsrModels.downloadAndLoad(version: .v3)
+        let manager = AsrManager()
+        try await manager.loadModels(models)
+        self.models = models
+        asr = manager
+        _ = try await decode([Float](repeating: 0, count: 16000))
     }
 
     func unload() async {
         await cancel()
+        asr = nil
         models = nil
     }
 
-    /// `onText(confirmed, volatile)` is called on every new recognition.
+    private func decode(_ samples: [Float]) async throws -> [Word] {
+        guard let asr else { throw ASRError.notInitialized }
+        var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
+        let result = try await asr.transcribe(samples, decoderState: &state, language: language)
+        return buildWordTimings(from: result.tokenTimings ?? []).map {
+            Word(text: $0.word, start: $0.startTime, end: $0.endTime)
+        }
+    }
+
+    /// `onText(confirmed, marked)` is called on every new recognition; the
+    /// marked text starts with the space that joins it to the confirmed text.
     func start(language: String?, onText: @escaping @Sendable (String, String) -> Void) async throws {
-        guard let models else { throw ASRError.notInitialized }
+        guard asr != nil else { throw ASRError.notInitialized }
         await cancel()
-        let config = SlidingWindowAsrConfig.streaming
-            .applying(language: language.flatMap(Language.init(rawValue:)))
-        let manager = SlidingWindowAsrManager(config: config)
-        try await manager.loadModels(models)
-        try await manager.startStreaming(source: .microphone)
-        self.manager = manager
+        self.language = language.flatMap(Language.init(rawValue:))
+        confirmed = []
+        volatile = []
+        buffer.reset()
 
         let engine = AVAudioEngine()
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
-        node.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-            manager.streamAudio(buffer)
+        guard format.sampleRate > 0 else { throw ASRError.invalidAudioData }
+        let converter = AudioConverter()
+        let buffer = self.buffer
+        node.installTap(onBus: 0, bufferSize: 4096, format: format) { pcm, _ in
+            if let samples = try? converter.resampleBuffer(pcm) { buffer.append(samples) }
         }
         engine.prepare()
         try engine.start()
         self.engine = engine
 
-        pump = Task {
-            for await update in await manager.transcriptionUpdates {
-                // The manager joins confirmed and volatile with a space; the
-                // field already holds the confirmed part, so the marked text
-                // carries that space.
-                let separator = update.confirmedTranscript.isEmpty || update.volatileTranscript.isEmpty ? "" : " "
-                onText(update.confirmedTranscript, separator + update.volatileTranscript)
+        loop = Task { [weak self] in
+            var decoded = 0
+            while !Task.isCancelled {
+                let count = buffer.count
+                // below a third of a second there is nothing worth showing
+                guard count > decoded, count >= 5_333, let self else {
+                    try? await Task.sleep(for: .milliseconds(40))
+                    continue
+                }
+                decoded = count
+                if let text = await self.step(), !Task.isCancelled { onText(text.confirmed, text.marked) }
+                decoded = min(decoded, buffer.count) // the segment may have been trimmed
             }
         }
+    }
+
+    /// One decode of the current segment; confirms words and trims the audio.
+    private func step() async -> (confirmed: String, marked: String)? {
+        let samples = buffer.snapshot()
+        guard let words = try? await decode(samples) else { return nil }
+        let duration = Double(samples.count) / 16_000
+        var rest = words
+        if let c = Segmenter.confirmation(words: words, segmentDuration: duration) {
+            confirmed += c.words
+            rest = Array(words.dropFirst(c.words.count))
+            buffer.drop(first: Int(c.cutTime * 16_000))
+        }
+        volatile = rest
+        return view()
+    }
+
+    private func view() -> (confirmed: String, marked: String) {
+        let c = Segmenter.join(confirmed)
+        let v = Segmenter.join(volatile)
+        return (c, (c.isEmpty || v.isEmpty ? "" : " ") + v)
     }
 
     /// Stops the microphone and returns everything recognized in this dictation.
     func finish() async -> String {
         stopMicrophone()
-        guard let manager else { return "" }
-        let text = (try? await manager.finish()) ?? ""
-        pump?.cancel()
-        pump = nil
-        self.manager = nil
-        return text
+        loop?.cancel()
+        await loop?.value
+        loop = nil
+        let samples = buffer.snapshot()
+        if samples.count >= 1_600, let words = try? await decode(samples) { volatile = words }
+        let (c, m) = view()
+        return c + m
     }
 
     func cancel() async {
         stopMicrophone()
-        pump?.cancel()
-        pump = nil
-        await manager?.cancel()
-        manager = nil
+        loop?.cancel()
+        await loop?.value
+        loop = nil
     }
 
     private func stopMicrophone() {
@@ -82,4 +134,16 @@ actor Recognizer {
         engine?.stop()
         engine = nil
     }
+}
+
+/// Samples of the current segment, appended by the audio thread.
+final class SampleBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [Float] = []
+
+    var count: Int { lock.withLock { samples.count } }
+    func append(_ new: [Float]) { lock.withLock { samples.append(contentsOf: new) } }
+    func snapshot() -> [Float] { lock.withLock { samples } }
+    func reset() { lock.withLock { samples.removeAll() } }
+    func drop(first n: Int) { lock.withLock { samples.removeFirst(min(n, samples.count)) } }
 }

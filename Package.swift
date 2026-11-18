@@ -6,6 +6,7 @@ import PackageDescription
 let package = Package(
     name: "Diva",
     platforms: [.macOS("26.0")],
+    products: [.library(name: "DivaCore", targets: ["DivaCore"])],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
     ],
