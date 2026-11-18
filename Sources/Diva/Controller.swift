@@ -82,11 +82,15 @@ final class Controller: ObservableObject {
                 try? await Task.sleep(for: after)
                 send(.fieldChecked(hasTextField: await checkField()))
             }
-        case .inputSourceSwitchedToDiva: InputSource.selectDiva()
+        case .inputSourceSwitchedToDiva:
+            await ime.send(.begin)
+            InputSource.selectDiva()
         case let .listeningStarted(language):
             do {
-                try await recognizer.start(language: language) { [weak self] confirmed, marked in
-                    Task { @MainActor in self?.send(.textRecognized(confirmed: confirmed, volatile: marked)) }
+                try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
+                    Task { @MainActor in
+                        self?.send(.textRecognized(confirmed: confirmed, volatile: marked, audioHeard: heard))
+                    }
                 }
             } catch {
                 NSLog("Diva: recognizer: \(error)")
@@ -117,19 +121,15 @@ final class Controller: ObservableObject {
         }
     }
 
-    /// has_text_field: switches to Diva's input source; macOS then attaches
-    /// the input method only when a text field has the focus. The source goes
-    /// back when none does. Works without Accessibility.
+    /// has_text_field: Diva has switched to its own input source; macOS
+    /// attaches the input method only when a text field has the focus. Waits
+    /// up to `fieldAttachTimeout` for that. Works without Accessibility.
     private func checkField() async -> Bool {
-        guard let previous = state.dictation?.previousInputSource else { return false }
-        await ime.send(.begin)
-        InputSource.selectDiva()
-        for _ in 0..<10 {
+        let polls = 10
+        for _ in 0..<polls {
             if await ime.send(.hasField) == "1" { return true }
-            try? await Task.sleep(for: .milliseconds(30))
+            try? await Task.sleep(for: fieldAttachTimeout / polls)
         }
-        await ime.send(.end)
-        InputSource.select(previous)
         return false
     }
 

@@ -16,7 +16,7 @@ public enum RefuseReason: Equatable, Sendable {
     case modelNotReady, noMicrophone, noAccessibility, noInputSource, noTextField
 }
 
-public enum SettingsPane: Equatable, Sendable { case microphone, accessibility }
+public enum SettingsPane: Equatable, Sendable { case microphone, accessibility, keyboard }
 
 public struct Profile: Codable, Equatable, Sendable {
     public var bundleID: String
@@ -69,14 +69,15 @@ public enum Event: Equatable, Sendable {
     case downloadModel, retryModel
     case modelLoaded
     case modelLoadFailed(String)
-    case requestMicrophone, openAccessibilitySettings
+    case requestMicrophone, openAccessibilitySettings, openInputSourceSettings
     case microphoneChecked(MicrophoneState)
     case accessibilityChecked(Bool)
     case inputSourceChecked(ready: Bool, failure: String?)
     /// The one global hotkey; start or stop depends on the state.
     case hotkeyPressed(targetBundleID: String?, activeInputSource: String)
     case fieldChecked(hasTextField: Bool)
-    case textRecognized(confirmed: String, volatile: String)
+    /// `audioHeard`: seconds of audio since the dictation began.
+    case textRecognized(confirmed: String, volatile: String, audioHeard: Double)
     case finalTextRecognized(rest: String)
     case focusLeft
     case addProfile(bundleID: String, name: String)
@@ -105,6 +106,12 @@ public enum Effect: Equatable, Sendable {
 }
 
 public let fieldCheckAfter: Duration = .milliseconds(150)
+/// How long Diva waits for its input method to attach to a field.
+public let fieldAttachTimeout: Duration = .milliseconds(300)
+/// Recognitions of less audio are ignored: mostly an unfinished first word.
+public let firstTextAfterAudio = 1.5
+/// Shown in the field from the start until the first text replaces it.
+public let listeningMark = "…"
 
 extension AppState {
     public func profile(for bundleID: String?) -> Profile? {
@@ -161,6 +168,9 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
     case .openAccessibilitySettings:
         if !s.accessibility { fx.append(.systemSettingsOpened(.accessibility)) }
 
+    case .openInputSourceSettings:
+        if !s.inputSourceReady { fx.append(.systemSettingsOpened(.keyboard)) }
+
     case let .microphoneChecked(m): s.microphone = m
     case let .accessibilityChecked(g): s.accessibility = g
     case let .inputSourceChecked(ready, failure):
@@ -185,23 +195,25 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
                                 status: .starting, previousInputSource: active,
                                 committed: "", marked: "")
         if profile?.returnBeforeStart == true { fx.append(.returnPressed) }
-        fx.append(.fieldCheckRequested(after: fieldCheckAfter))
+        fx += [.fieldCheckRequested(after: fieldCheckAfter), .inputSourceSwitchedToDiva]
 
     case let .fieldChecked(hasField):
         guard let d = s.dictation, d.status == .starting else { break }
         if s.quitting {
             s.dictation = nil
-            fx.append(.quit)
+            fx += [.inputSourceRestored(d.previousInputSource), .quit]
         } else if hasField {
             s.dictation?.status = .listening
-            fx += [.inputSourceSwitchedToDiva, .listeningStarted(language: d.language)]
+            s.dictation?.marked = listeningMark
+            fx += [.markedTextShown(listeningMark), .listeningStarted(language: d.language)]
         } else {
             s.dictation = nil
-            fx += [.warningTonePlayed, .dictationRefused(.noTextField)]
+            fx += [.inputSourceRestored(d.previousInputSource), .warningTonePlayed,
+                   .dictationRefused(.noTextField)]
         }
 
-    case let .textRecognized(confirmed, volatile):
-        guard var d = s.dictation, d.status == .listening else { break }
+    case let .textRecognized(confirmed, volatile, audioHeard):
+        guard var d = s.dictation, d.status == .listening, audioHeard >= firstTextAfterAudio else { break }
         // Text in the field is never taken back: a confirmed text that does
         // not extend the committed one commits nothing.
         if confirmed.count > d.committed.count, confirmed.hasPrefix(d.committed) {
@@ -221,7 +233,8 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
 
     case .focusLeft:
         guard let d = s.dictation, d.status != .committing else { break }
-        if d.status == .listening { fx.append(.textCommittedIntoField(d.marked)) }
+        // The "…" is a placeholder, not text: it is never committed.
+        if d.status == .listening, d.marked != listeningMark { fx.append(.textCommittedIntoField(d.marked)) }
         fx += [.inputSourceRestored(d.previousInputSource), .recognitionDiscarded]
         s.dictation = nil
         if s.quitting { fx.append(.quit) }

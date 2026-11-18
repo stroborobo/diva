@@ -69,7 +69,11 @@ struct SettingsView: View {
             row("Bedienungshilfen", (s.accessibility ? "freigegeben" : "nicht freigegeben") + " (nur für die Return-Tasten nötig)") {
                 if !s.accessibility { Button("Systemeinstellungen öffnen") { controller.send(.openAccessibilitySettings) } }
             }
-            row("Eingabequelle", s.inputSourceReady ? "bereit" : "fehlt: \(s.inputSourceFailure ?? "unbekannt")") { EmptyView() }
+            row("Eingabequelle", s.inputSourceReady ? "bereit"
+                : "fehlt: unter Tastatur → Texteingabe → Eingabequellen „Diva“ hinzufügen"
+                + (s.inputSourceFailure.map { " (\($0))" } ?? "")) {
+                if !s.inputSourceReady { Button("Tastatur-Einstellungen öffnen") { controller.send(.openInputSourceSettings) } }
+            }
             Divider()
             if let error = controller.profilesError {
                 Text("Profile nicht lesbar, nichts wird gespeichert: \(error)").foregroundStyle(.red)

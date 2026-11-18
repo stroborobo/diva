@@ -62,6 +62,10 @@ enum Permissions {
     }
 
     static func open(_ pane: SettingsPane) {
+        if pane == .keyboard {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            return
+        }
         let anchor = pane == .microphone ? "Privacy_Microphone" : "Privacy_Accessibility"
         if pane == .accessibility {
             // Also adds Diva to the list in System Settings.
@@ -136,7 +140,7 @@ enum InputSource {
         }
         if !enabled() { TISEnableInputSource(source) }
         return enabled() ? (true, nil)
-            : (false, "Systemeinstellungen → Tastatur → Texteingabe → Eingabequellen → „Diva“ hinzufügen")
+            : (false, "„Diva“ fehlt unter Tastatur → Texteingabe → Eingabequellen")
     }
 }
 

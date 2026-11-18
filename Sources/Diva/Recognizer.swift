@@ -50,9 +50,9 @@ actor Recognizer {
         }
     }
 
-    /// `onText(confirmed, marked)` is called on every new recognition; the
+    /// `onText(confirmed, marked, audioHeard)` is called on every new recognition; the
     /// marked text starts with the space that joins it to the confirmed text.
-    func start(language: String?, onText: @escaping @Sendable (String, String) -> Void) async throws {
+    func start(language: String?, onText: @escaping @Sendable (String, String, Double) -> Void) async throws {
         guard asr != nil else { throw ASRError.notInitialized }
         await cancel()
         self.language = language.flatMap(Language.init(rawValue:))
@@ -83,7 +83,7 @@ actor Recognizer {
                     continue
                 }
                 decoded = count
-                if let text = await self.step(), !Task.isCancelled { onText(text.confirmed, text.marked) }
+                if let text = await self.step(), !Task.isCancelled { onText(text.confirmed, text.marked, Double(buffer.total) / 16_000) }
                 decoded = min(decoded, buffer.count) // the segment may have been trimmed
             }
         }
@@ -140,10 +140,13 @@ actor Recognizer {
 final class SampleBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
+    private var heard = 0
 
     var count: Int { lock.withLock { samples.count } }
-    func append(_ new: [Float]) { lock.withLock { samples.append(contentsOf: new) } }
+    /// All samples since `reset`, including those already dropped.
+    var total: Int { lock.withLock { heard } }
+    func append(_ new: [Float]) { lock.withLock { samples.append(contentsOf: new); heard += new.count } }
     func snapshot() -> [Float] { lock.withLock { samples } }
-    func reset() { lock.withLock { samples.removeAll() } }
+    func reset() { lock.withLock { samples.removeAll(); heard = 0 } }
     func drop(first n: Int) { lock.withLock { samples.removeFirst(min(n, samples.count)) } }
 }

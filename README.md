@@ -34,7 +34,7 @@ timer, the way live dictation would. `make -C ime-spike install`, then add
 
 Menu bar app with a thin input method inside; dictation with live text in
 the focused field. Built from spec 0.1.0, source commit
-`2a3f7a6899804a602f6317355427f0e5dea7a6d8` (`spec/SOURCE.md`).
+`05b544125649ae46c3c7996f53fe4ac5e729048f` (`spec/SOURCE.md`).
 
 ```sh
 make test      # rules and profile file (swift test)
@@ -62,13 +62,9 @@ what is still to check by hand (World of Warcraft with Telekin).
   an unknown key is an error, the settings window shows it and nothing is
   written until the file is fixed.
 - Hotkey: Carbon `RegisterEventHotKey` for ⇧F12 (no permission needed).
-- has_text_field is decided by switching to Diva's input source and waiting
-  up to 300 ms for the input method to attach to a field; the source goes
-  back when none does. This needs no Accessibility.
-- Recognizer: FluidAudio's `SlidingWindowAsrManager` shows no text before
-  its first window is full (7 to 13 s; `probe/sliding-window`), which breaks
-  the yardstick (text after about 1 s). Diva windows itself on `AsrManager`:
-  it decodes the audio since the last confirmed word again and again and
-  confirms words that ended 3 s before the end once the segment is 8 s long
-  (`DivaCore.Segmenter`; `probe/windowed`). A required spec update.
+- The recognizer windows the audio itself (spec Technique; `probe/windowed`):
+  segment ≥ 8 s confirms words ending 3 s before the end, cutting in a pause
+  of ≥ 0.1 s when there is one (`DivaCore.Segmenter`).
+- The "…" is a placeholder: when focus leaves before the first text, it is
+  not committed into the field (the spec text would commit it).
 - Keys typed while Diva dictates are swallowed by the input method.

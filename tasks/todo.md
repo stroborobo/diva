@@ -61,3 +61,9 @@
 - [ ] **11. Perf, install, README, report** (built; needs a check on the real UI, see the report)
   - Accept: 3-minute German dictation has constant latency (logged); `make install` works from clean; README states spec commit and Entscheidungen; report committed.
   - Verify: log numbers; `make install`.
+
+## Phase 5: Spec snapshot 05b5441 (second implement run)
+
+- [x] **12. Core: field check after the switch, "…" placeholder, first_text_after_audio, input source settings** — tests added (30 pass).
+- [x] **13. App: switch at start, field check polls 300 ms, audio_heard from the recognizer, keyboard settings button.**
+- [ ] **14. Hand check on the real UI** (see the report; Bo's request: no UI launches in this run).

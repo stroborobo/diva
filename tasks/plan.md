@@ -55,3 +55,7 @@ Tasks and checkpoints are in `tasks/todo.md` (same order, with acceptance criter
 - Q2: Telekin synthetic press — see task 2; Bo's real Telekin test is manual and can't be run in this run.
 
 Marked tasks depend on these: 2, 8.
+
+## Second run: spec snapshot 05b5441
+
+The spec adopted the first run's two required updates (own windowing, no programmatic enabling) and added: the switch to Diva's input source happens at start (before the field check), "…" shown at once, recognitions under 1.5 s of audio ignored, `OpenInputSourceSettings` and a settings button. Tasks 12–14 in `tasks/todo.md`; no new dependencies.
