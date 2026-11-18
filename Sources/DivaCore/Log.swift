@@ -26,6 +26,18 @@ public enum DivaLog {
         try? FileManager.default.moveItem(at: url, to: old)
     }
 
+    /// The field check's polls in one word: "1" field attached, "0" no field,
+    /// "-" the input method did not answer. "000001" reads at a glance.
+    public static func polls(_ replies: [String?]) -> String {
+        String(replies.map { reply -> Character in
+            switch reply {
+            case "1": "1"
+            case nil: "-"
+            default: "0"
+            }
+        })
+    }
+
     public static func timestamp(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")

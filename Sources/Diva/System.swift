@@ -36,12 +36,25 @@ final class Hotkey {
 // MARK: keys and permissions
 
 enum Keys {
-    /// Needs Accessibility; the rules check that before.
+    /// Needs Accessibility; the rules check that before. The flags are
+    /// cleared: a source with the HID state copies the modifiers still held,
+    /// and Telekin's ⇧ of ⇧F12 may still be down, which would send ⇧Return.
     static func pressReturn() {
         for down in [true, false] {
-            CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
-                    virtualKey: CGKeyCode(kVK_Return), keyDown: down)?.post(tap: .cghidEventTap)
+            let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+                                virtualKey: CGKeyCode(kVK_Return), keyDown: down)
+            event?.flags = []
+            event?.post(tap: .cghidEventTap)
         }
+    }
+
+    /// The modifiers held right now, for the log: "⇧⌘" or "none".
+    static func heldModifiers() -> String {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let names: [(CGEventFlags, String)] = [(.maskControl, "⌃"), (.maskAlternate, "⌥"),
+                                               (.maskShift, "⇧"), (.maskCommand, "⌘")]
+        let held = names.filter { flags.contains($0.0) }.map(\.1).joined()
+        return held.isEmpty ? "none" : held
     }
 }
 

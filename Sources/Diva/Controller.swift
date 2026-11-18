@@ -20,6 +20,8 @@ final class Controller: ObservableObject {
     /// Set by fieldCheckRequested, started once the switch to Diva is done, so
     /// the wait counts from the switch and not from the hotkey.
     private var pendingFieldCheck: Duration?
+    /// When the last ⇧F12 arrived; the log counts each step from it.
+    private var hotkeyAt = ContinuousClock.now
 
     init() {
         var profiles: [Profile] = []
@@ -94,11 +96,16 @@ final class Controller: ObservableObject {
     }
 
     private func ms(_ d: Duration) -> Int { Int(d / .milliseconds(1)) }
+    private var sinceHotkey: String { "+\(ms(ContinuousClock.now - hotkeyAt)) ms" }
+    private var frontmost: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?" }
 
     private func hotkeyPressed() {
+        hotkeyAt = ContinuousClock.now
         let front = NSWorkspace.shared.frontmostApplication
-        log("⇧F12 in \(front?.bundleIdentifier ?? "?") (pid \(front?.processIdentifier ?? 0)), source \(InputSource.current()), dictation \(state.dictation.map { "\($0.status)" } ?? "none")")
+        log("⇧F12 in \(front?.bundleIdentifier ?? "?") (pid \(front?.processIdentifier ?? 0)), source \(InputSource.current()), dictation \(state.dictation.map { "\($0.status)" } ?? "none"), keys held \(Keys.heldModifiers())")
         recheck()
+        let profile = state.profile(for: front?.bundleIdentifier)
+        log("profile: \(profile.map { "\($0.name), Return before \($0.returnBeforeStart), Return after \($0.returnAfterCommit), language \($0.language ?? "auto")" } ?? "none"); model \(state.model), microphone \(state.microphone), input source ready \(state.inputSourceReady), Accessibility \(state.accessibility)")
         send(.hotkeyPressed(targetBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
                             activeInputSource: InputSource.current()))
     }
@@ -113,20 +120,22 @@ final class Controller: ObservableObject {
         case .microphoneRequested:
             send(.microphoneChecked(await Permissions.requestMicrophone()))
         case let .systemSettingsOpened(pane): Permissions.open(pane)
-        case .returnPressed: Keys.pressReturn()
+        case .returnPressed:
+            log("pressing Return in \(frontmost) \(sinceHotkey), keys held \(Keys.heldModifiers())")
+            Keys.pressReturn()
         case let .fieldCheckRequested(after):
             pendingFieldCheck = after
         case .inputSourceSwitchedToDiva:
             await ensureIME()
             let begun = await ime.send(.begin)
             let status = InputSource.selectDiva()
-            log("switched to Diva: begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current())")
+            log("switched to Diva \(sinceHotkey): begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current()), frontmost \(frontmost)")
             if let after = pendingFieldCheck {
                 pendingFieldCheck = nil
                 Task {
                     try? await Task.sleep(for: after)
                     let found = await checkField()
-                    log("field check: \(found ? "field attached" : "no field")")
+                    log("field check \(sinceHotkey): \(found ? "field attached" : "no field"), source \(InputSource.current()), frontmost \(frontmost)")
                     send(.fieldChecked(hasTextField: found))
                 }
             }
@@ -157,7 +166,7 @@ final class Controller: ObservableObject {
                 send(.finalTextRecognized(rest: rest))
             }
         case let .inputSourceRestored(id):
-            log("restoring source \(id)")
+            log("restoring source \(id) \(sinceHotkey)")
             await ime.send(.end)
             InputSource.select(id)
         case .recognitionDiscarded: await recognizer.cancel()
@@ -174,15 +183,14 @@ final class Controller: ObservableObject {
     private func checkField() async -> Bool {
         let polls = 10
         let start = ContinuousClock.now
-        for i in 0..<polls {
+        var replies: [String?] = []
+        defer {
+            log("polls from \(ms(start - hotkeyAt)) ms to \(ms(ContinuousClock.now - hotkeyAt)) ms after ⇧F12: \(DivaLog.polls(replies)) (1 field, 0 none, - input method unanswered)")
+        }
+        for _ in 0..<polls {
             let reply = await ime.send(.hasField)
-            if reply == "1" {
-                log("field attached after poll \(i + 1), \(ms(ContinuousClock.now - start)) ms")
-                return true
-            }
-            if i == 0 || i == polls - 1 {
-                log("poll \(i + 1): \(reply == nil ? "input method unanswered" : "no field"), source \(InputSource.current())")
-            }
+            replies.append(reply)
+            if reply == "1" { return true }
             try? await Task.sleep(for: fieldAttachTimeout / polls)
         }
         return false

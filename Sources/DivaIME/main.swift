@@ -73,7 +73,9 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
     var reply = ""
     MainActor.assumeIsolated {
         switch Wire.ToIME(rawValue: msgid) {
-        case .begin: Session.dictating = true; log("begin")
+        case .begin:
+            Session.dictating = true
+            log("begin; field already attached: \(Session.controller != nil)")
         case .end: Session.dictating = false; Session.controller = nil; log("end")
         case .mark: Session.controller?.show(text)
         case .commit: Session.controller?.commit(text)
