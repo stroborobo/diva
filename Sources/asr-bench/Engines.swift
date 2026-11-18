@@ -101,8 +101,8 @@ enum Engines {
             decode: { samples in try await box.decode(samples) })
     }
 
-    static func whisper(language: String, words: [String], publish: @escaping Publish) -> Redecoder {
-        let box = WhisperBox(language: language, words: words)
+    static func whisper(language: String, prompt: String, publish: @escaping Publish) -> Redecoder {
+        let box = WhisperBox(language: language, prompt: prompt)
         return Redecoder(
             name: "Whisper large-v3-turbo", minGap: .milliseconds(400), publish: publish,
             load: { try await box.load() },
@@ -140,24 +140,25 @@ actor ParakeetBox {
     }
 }
 
-/// Holds the WhisperKit pipe, which only exists after the download. A word
-/// list becomes the decoder prompt, the usual way to bias Whisper's spelling.
+/// Holds the WhisperKit pipe, which only exists after the download. The
+/// prompt (a sentence of context or the word list) is read as text that came
+/// before, the usual way to bias Whisper's spelling.
 actor WhisperBox {
     private var pipe: WhisperKit?
     private var options: DecodingOptions
-    private let words: [String]
+    private let prompt: String
 
-    init(language: String, words: [String]) {
-        self.words = words
+    init(language: String, prompt: String) {
+        self.prompt = prompt
         options = DecodingOptions(language: language, detectLanguage: false,
                                   skipSpecialTokens: true, withoutTimestamps: true)
     }
 
     func load() async throws {
         let pipe = try await WhisperKit(WhisperKitConfig(model: "openai_whisper-large-v3-v20240930_turbo_632MB"))
-        if !words.isEmpty, let tokenizer = pipe.tokenizer {
+        if !prompt.isEmpty, let tokenizer = pipe.tokenizer {
             let begin = tokenizer.specialTokens.specialTokenBegin
-            options.promptTokens = tokenizer.encode(text: " " + words.joined(separator: ", ") + ".")
+            options.promptTokens = tokenizer.encode(text: " " + prompt)
                 .filter { $0 < begin }
         }
         self.pipe = pipe
