@@ -17,6 +17,9 @@ final class Controller: ObservableObject {
     private let profilesURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Diva/profiles.json")
     var showSettings: () -> Void = {}
+    /// Set by fieldCheckRequested, started once the switch to Diva is done, so
+    /// the wait counts from the switch and not from the hotkey.
+    private var pendingFieldCheck: Duration?
 
     init() {
         var profiles: [Profile] = []
@@ -36,9 +39,13 @@ final class Controller: ObservableObject {
         if !hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
             NSLog("Diva: ⇧F12 could not be registered")
         }
+        DivaLog.rotateIfLarge()
+        log("started, version \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
         let installFailure = InputSource.install()
         var input = InputSource.status()
+        log("input method install: \(installFailure ?? "ok"); source ready: \(input.ready)\(input.failure.map { " (\($0))" } ?? "")")
         if let installFailure, !input.ready { input.failure = installFailure }
+        Task { await ensureIME() }
         send(.appStarted(modelOnDisk: Recognizer.modelOnDisk(), microphone: Permissions.microphone(),
                          accessibility: Permissions.accessibility(), inputSourceReady: input.ready,
                          inputSourceFailure: input.failure))
@@ -59,10 +66,38 @@ final class Controller: ObservableObject {
         if next.profiles != before, profilesError == nil {
             do { try ProfileFile.save(next.profiles, to: profilesURL) } catch { NSLog("Diva: profiles.json: \(error)") }
         }
+        for effect in fx {
+            if case let .dictationRefused(reason) = effect { log("hotkey refused: \(reason)") }
+        }
         fx.forEach { effects.yield($0) }
     }
 
+    private func log(_ message: String) { DivaLog.write("app", message) }
+
+    /// The input method must run and answer before Diva switches to it.
+    /// Waits up to 3 s after starting it; returns whether it answers.
+    @discardableResult
+    private func ensureIME() async -> Bool {
+        let start = ContinuousClock.now
+        if await ime.send(.ping) == "pong" { return true }
+        log("input method not answering (running: \(InputSource.imeRunning)); starting it")
+        if let failure = await InputSource.launchIME() { log("starting the input method failed: \(failure)") }
+        while ContinuousClock.now - start < .seconds(3) {
+            if await ime.send(.ping) == "pong" {
+                log("input method answers after \(ms(ContinuousClock.now - start)) ms")
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        log("input method does not answer after 3 s")
+        return false
+    }
+
+    private func ms(_ d: Duration) -> Int { Int(d / .milliseconds(1)) }
+
     private func hotkeyPressed() {
+        let front = NSWorkspace.shared.frontmostApplication
+        log("⇧F12 in \(front?.bundleIdentifier ?? "?") (pid \(front?.processIdentifier ?? 0)), source \(InputSource.current()), dictation \(state.dictation.map { "\($0.status)" } ?? "none")")
         recheck()
         send(.hotkeyPressed(targetBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
                             activeInputSource: InputSource.current()))
@@ -80,13 +115,21 @@ final class Controller: ObservableObject {
         case let .systemSettingsOpened(pane): Permissions.open(pane)
         case .returnPressed: Keys.pressReturn()
         case let .fieldCheckRequested(after):
-            Task {
-                try? await Task.sleep(for: after)
-                send(.fieldChecked(hasTextField: await checkField()))
-            }
+            pendingFieldCheck = after
         case .inputSourceSwitchedToDiva:
-            await ime.send(.begin)
-            InputSource.selectDiva()
+            await ensureIME()
+            let begun = await ime.send(.begin)
+            let status = InputSource.selectDiva()
+            log("switched to Diva: begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current())")
+            if let after = pendingFieldCheck {
+                pendingFieldCheck = nil
+                Task {
+                    try? await Task.sleep(for: after)
+                    let found = await checkField()
+                    log("field check: \(found ? "field attached" : "no field")")
+                    send(.fieldChecked(hasTextField: found))
+                }
+            }
         case let .listeningStarted(language):
             do {
                 try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
@@ -96,6 +139,7 @@ final class Controller: ObservableObject {
                 }
             } catch {
                 NSLog("Diva: recognizer: \(error)")
+                log("recognizer failed to start: \(error)")
                 NSSound(named: "Basso")?.play()
                 send(.focusLeft)
             }
@@ -113,6 +157,7 @@ final class Controller: ObservableObject {
                 send(.finalTextRecognized(rest: rest))
             }
         case let .inputSourceRestored(id):
+            log("restoring source \(id)")
             await ime.send(.end)
             InputSource.select(id)
         case .recognitionDiscarded: await recognizer.cancel()
@@ -128,8 +173,16 @@ final class Controller: ObservableObject {
     /// up to `fieldAttachTimeout` for that. Works without Accessibility.
     private func checkField() async -> Bool {
         let polls = 10
-        for _ in 0..<polls {
-            if await ime.send(.hasField) == "1" { return true }
+        let start = ContinuousClock.now
+        for i in 0..<polls {
+            let reply = await ime.send(.hasField)
+            if reply == "1" {
+                log("field attached after poll \(i + 1), \(ms(ContinuousClock.now - start)) ms")
+                return true
+            }
+            if i == 0 || i == polls - 1 {
+                log("poll \(i + 1): \(reply == nil ? "input method unanswered" : "no field"), source \(InputSource.current())")
+            }
             try? await Task.sleep(for: fieldAttachTimeout / polls)
         }
         return false

@@ -1,5 +1,6 @@
 // Menu bar item and settings window: plain text, no styling effort.
 import AppKit
+import Combine
 import DivaCore
 import FluidAudio
 import SwiftUI
@@ -148,6 +149,7 @@ struct SettingsView: View {
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let controller: Controller
+    private var levelWatch: AnyCancellable?
 
     init(controller: Controller) { self.controller = controller }
 
@@ -159,9 +161,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             w.delegate = self
             w.isReleasedWhenClosed = false
             window = w
+            // While something is missing, the window stays above other apps'
+            // windows, so it is still there after a trip to System Settings.
+            levelWatch = controller.$state.sink { [weak w] state in
+                w?.level = menuLines(state).isEmpty ? .normal : .floating
+            }
         }
-        NSApp.activate()
+        // A menu bar app is not active when its menu is used; without this the
+        // window can open behind the frontmost app.
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 
     func windowDidBecomeKey(_ notification: Notification) { controller.recheck() }

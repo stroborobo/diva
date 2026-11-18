@@ -14,6 +14,12 @@ final class Session {
     nonisolated(unsafe) static var dictating = false
 }
 
+func log(_ message: String) { DivaLog.write("ime", message) }
+
+func clientID(_ sender: Any!) -> String {
+    (sender as? IMKTextInput)?.bundleIdentifier() ?? "?"
+}
+
 func sendToApp(_ id: Wire.ToApp) {
     guard let port = CFMessagePortCreateRemote(nil, Wire.appPort as CFString) else { return }
     CFMessagePortSendRequest(port, id.rawValue, nil, 0.5, 0, nil, nil)
@@ -24,6 +30,7 @@ final class DivaIMEController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         Session.controller = self
+        log("attached to a field in \(clientID(sender))")
     }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -37,6 +44,7 @@ final class DivaIMEController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         super.deactivateServer(sender)
+        log("detached from \(clientID(sender))")
         focusLost()
     }
 
@@ -46,6 +54,7 @@ final class DivaIMEController: IMKInputController {
 
     private func focusLost() {
         guard Session.dictating, Session.controller === self else { return }
+        log("field lost during dictation")
         sendToApp(.focusLost)
     }
 
@@ -64,8 +73,8 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
     var reply = ""
     MainActor.assumeIsolated {
         switch Wire.ToIME(rawValue: msgid) {
-        case .begin: Session.dictating = true
-        case .end: Session.dictating = false; Session.controller = nil
+        case .begin: Session.dictating = true; log("begin")
+        case .end: Session.dictating = false; Session.controller = nil; log("end")
         case .mark: Session.controller?.show(text)
         case .commit: Session.controller?.commit(text)
         case .hasField: reply = Session.controller == nil ? "0" : "1"
@@ -78,14 +87,16 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
 
 func main() {
     let info = Bundle.main.infoDictionary!
+    log("started, pid \(getpid()), version \(info["CFBundleVersion"] as? String ?? "?")")
     let server = IMKServer(name: info["InputMethodConnectionName"] as? String,
                            bundleIdentifier: Bundle.main.bundleIdentifier)
-    _ = server
     guard let port = CFMessagePortCreateLocal(nil, Wire.imePort as CFString, handleRequest, nil, nil) else {
-        FileHandle.standardError.write(Data("port \(Wire.imePort) is taken\n".utf8))
+        log("port \(Wire.imePort) is taken; exiting")
         exit(1)
     }
     CFMessagePortSetDispatchQueue(port, .main)
-    NSApplication.shared.run()
+    log("port up, IMK server \(server == nil ? "missing" : "up")")
+    // Both must live as long as the process: a released port or server stops answering.
+    withExtendedLifetime((server, port)) { NSApplication.shared.run() }
 }
 main()

@@ -97,8 +97,32 @@ enum InputSource {
         if let s = list([kTISPropertyInputSourceID: sourceID]).first { TISSelectInputSource(s) }
     }
 
-    static func selectDiva() {
-        if let s = diva() { TISSelectInputSource(s) }
+    /// The TISSelectInputSource status; -1 when macOS does not list Diva's source.
+    @discardableResult
+    static func selectDiva() -> OSStatus {
+        guard let s = diva() else { return -1 }
+        return TISSelectInputSource(s)
+    }
+
+    static var imeRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: Wire.imeBundleID).isEmpty
+    }
+
+    /// Starts the installed input method in the background (it has no window).
+    /// macOS would start it on the first switch to Diva's source, but that
+    /// launch failed on Bo's Mac (imklaunchagent: LaunchInputMethod() -50) and
+    /// is slow on a cold start; a running input method is found at once.
+    static func launchIME() async -> String? {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        config.addsToRecentItems = false
+        config.createsNewApplicationInstance = false
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: imeInstalled, configuration: config)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     private static var imeInside: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/DivaIME.app") }
