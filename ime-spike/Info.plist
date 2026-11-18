@@ -16,6 +16,8 @@
 	<string>1</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.1</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Diva Spike listens while you dictate.</string>
 	<key>LSBackgroundOnly</key>
 	<true/>
 	<key>InputMethodConnectionName</key>
