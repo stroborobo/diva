@@ -36,3 +36,16 @@ public func imeInstallPlan(installedVersion: String?, bundledVersion: String,
     let copy = installedVersion == nil || BundleVersion(installedVersion) < BundleVersion(bundledVersion)
     return IMEInstallPlan(copy: copy, register: installedVersion == nil || !knownToSystem)
 }
+
+/// System Settings' keyboard pane is sandboxed and keeps its own copy of the
+/// input source list (`com.apple.IntlDataCache.le.kbdx` in its cache folder).
+/// macOS does not rebuild that copy when an input method is installed or
+/// removed while the pane is closed; a stale copy shows a removed input method
+/// as a row without name or icon and leaves Diva out (probe/nameless-row).
+/// The copy is stale when it does not list the installed bundle's path.
+/// A missing copy is not stale: the pane builds a fresh one when it opens.
+public func settingsCacheIsStale(_ cache: Data?, imeBundlePath: String) -> Bool {
+    guard let cache else { return false }
+    // The cache format is undocumented; paths are stored as plain UTF-8.
+    return cache.range(of: Data(imeBundlePath.utf8)) == nil
+}

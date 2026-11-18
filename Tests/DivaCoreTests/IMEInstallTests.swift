@@ -30,4 +30,26 @@ final class IMEInstallTests: XCTestCase {
         XCTAssertTrue(BundleVersion("2.9") < BundleVersion("2.10"))
         XCTAssertFalse(BundleVersion("3") < BundleVersion("3.0"))
     }
+
+    // The bytes around an entry as they appear in the real cache (strings(1) of the stale one).
+    private func cache(_ entries: [(id: String, path: String)]) -> Data {
+        var d = Data([0x62, 0x70, 0x6c, 0x00, 0x01])
+        for e in entries { d += Data(e.id.utf8) + Data([0x00, 0x57]) + Data(e.path.utf8) + Data([0x00, 0x6d]) }
+        return d
+    }
+    private let ime = "/Users/u/Library/Input Methods/DivaIME.app"
+
+    func testSettingsCacheWithoutDivaIsStale() {
+        // the case found on Bo's Mac: only the removed spike, no Diva
+        let stale = cache([("de.stroborobo.inputmethod.DivaSpike", "/Users/u/Library/Input Methods/DivaSpike.app")])
+        XCTAssertTrue(settingsCacheIsStale(stale, imeBundlePath: ime))
+    }
+    func testSettingsCacheListingDivaIsKept() {
+        let fresh = cache([("com.apple.inputmethod.Korean", "/System/Library/Input Methods/KoreanIM.app"),
+                           ("de.stroborobo.inputmethod.Diva", ime)])
+        XCTAssertFalse(settingsCacheIsStale(fresh, imeBundlePath: ime))
+    }
+    func testMissingSettingsCacheIsNotStale() {
+        XCTAssertFalse(settingsCacheIsStale(nil, imeBundlePath: ime))
+    }
 }

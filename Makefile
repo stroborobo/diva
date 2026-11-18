@@ -11,7 +11,7 @@ IDENTITY ?= Apple Development
 # (dot-separated integers, small: macOS reads CFBundleVersion as such)
 BUILD := $(shell date +%y%m%d.%H%M)
 
-.PHONY: build test install uninstall
+.PHONY: build test install uninstall check-input-source
 
 test:
 	swift test
@@ -43,3 +43,27 @@ uninstall:
 	-pkill -x Diva
 	-pkill -x DivaIME
 	rm -rf "$(DEST)" "$(HOME)/Library/Input Methods/DivaIME.app"
+
+# Headless check of System Settings' "add input source" sheet: renders its rows
+# off screen, sandboxed, from a copy of the keyboard pane's own input source
+# cache (none yet: the fresh list the pane would build). See probe/nameless-row.
+ROWPROBE := build/nameless-row
+CACHES = $(shell getconf DARWIN_USER_CACHE_DIR)
+SETTINGS_CACHE = $(CACHES)com.apple.Keyboard-Settings.extension
+ROWPROBE_CACHE = $(CACHES)de.stroborobo.probe.nameless-row
+
+$(ROWPROBE): probe/nameless-row/sheet.swift probe/nameless-row/Info.plist probe/nameless-row/sandbox.entitlements
+	mkdir -p build
+	swiftc -O probe/nameless-row/sheet.swift -o $@ \
+		-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker probe/nameless-row/Info.plist
+	codesign --force --sign "$(IDENTITY)" --identifier de.stroborobo.probe.nameless-row \
+		--entitlements probe/nameless-row/sandbox.entitlements $@
+
+check-input-source: $(ROWPROBE)
+	mkdir -p "$(ROWPROBE_CACHE)"
+	rm -f "$(ROWPROBE_CACHE)"/com.apple.IntlDataCache.le*
+	@if ls "$(SETTINGS_CACHE)"/com.apple.IntlDataCache.le* >/dev/null 2>&1; then \
+		cp -p "$(SETTINGS_CACHE)"/com.apple.IntlDataCache.le* "$(ROWPROBE_CACHE)/"; \
+		echo "using the keyboard pane's cache"; \
+	else echo "keyboard pane has no cache yet: checking the list it will build"; fi
+	$(ROWPROBE)

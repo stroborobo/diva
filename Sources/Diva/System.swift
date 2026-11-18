@@ -148,7 +148,7 @@ enum InputSource {
                 for app in NSRunningApplication.runningApplications(withBundleIdentifier: Wire.imeBundleID) {
                     app.terminate()
                 }
-                // Launch Services needs to know the bundle, or macOS has no name for it.
+                // Not needed for the name (probe/nameless-row), but keeps Launch Services' record current.
                 LSRegisterURL(imeInstalled as CFURL, true)
             }
             if plan.register {
@@ -158,7 +158,29 @@ enum InputSource {
         } catch {
             return error.localizedDescription
         }
+        dropStaleSettingsCache()
         return nil
+    }
+
+    /// System Settings' keyboard pane keeps its own input source list and macOS
+    /// does not rebuild it after an install (see `settingsCacheIsStale`). When it
+    /// does not list Diva, remove it; the pane builds a fresh one when it opens.
+    /// It is a cache: removing it loses nothing.
+    private static func dropStaleSettingsCache() {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count) > 0 else { return }
+        let dir = URL(fileURLWithPath: String(cString: buffer))
+            .appendingPathComponent("com.apple.Keyboard-Settings.extension")
+        let kbdx = dir.appendingPathComponent("com.apple.IntlDataCache.le.kbdx")
+        guard settingsCacheIsStale(try? Data(contentsOf: kbdx), imeBundlePath: imeInstalled.path) else { return }
+        for name in ["com.apple.IntlDataCache.le.kbdx", "com.apple.IntlDataCache.le"] {
+            do {
+                try FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+            } catch CocoaError.fileNoSuchFile {
+            } catch {
+                NSLog("Diva: could not remove System Settings' stale input source cache \(name): \(error)")
+            }
+        }
     }
 }
 
