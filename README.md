@@ -30,11 +30,42 @@ timer, the way live dictation would. `make -C ime-spike install`, then add
 "Diva Spike" under System Settings → Keyboard → Input Sources and press
 `d` in a text field while it is active.
 
+## Diva
+
+Menu bar app with a thin input method inside; dictation with live text in
+the focused field. Built from spec 0.1.0, source commit
+`2a3f7a6899804a602f6317355427f0e5dea7a6d8` (`spec/SOURCE.md`).
+
+```sh
+make test      # rules and profile file (swift test)
+make install   # build, sign with "Apple Development", copy to /Applications, open
+make uninstall # remove the app and the input method
+```
+
+Layout: `Sources/DivaCore` (the spec's rules as one pure function, the
+profile file, the wire format), `Sources/Diva` (menu bar app, recognizer,
+settings), `Sources/DivaIME` (input method). Diva copies `DivaIME.app` to
+`~/Library/Input Methods` at start when it is missing or older.
+
 ## Status
 
-Spec 0.1.0 handed over from the vault (`spec/`); the app is not built
-yet. `asr-bench` and `ime-spike` are the experiments that led to it.
+Spec 0.1.0 built; see the newest file in `reports/` for what was tried and
+what is still to check by hand (World of Warcraft with Telekin).
+`asr-bench` and `ime-spike` are the experiments that led to it.
 
 ## Entscheidungen
 
-Decisions on open points of the spec go here.
+- Text and commands between app and input method travel over two local
+  message ports (`de.stroborobo.diva.app`, `de.stroborobo.diva.ime`), not
+  over distributed notifications, which other processes can read.
+- Profiles: `~/Library/Application Support/Diva/profiles.json`, strict:
+  an unknown key is an error, the settings window shows it and nothing is
+  written until the file is fixed.
+- Hotkey: Carbon `RegisterEventHotKey` for ⇧F12 (no permission needed).
+- has_text_field is decided by switching to Diva's input source and waiting
+  up to 300 ms for the input method to attach to a field; the source goes
+  back when none does. This needs no Accessibility.
+- Streaming uses FluidAudio's `SlidingWindowAsrConfig.streaming`
+  (1 s hypothesis chunks, so the first text stands after about 1 s; the
+  default config would take 2 s).
+- Keys typed while Diva dictates are swallowed by the input method.
