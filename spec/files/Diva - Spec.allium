@@ -1,0 +1,428 @@
+-- allium: 3
+-- version: 0.1.0
+-- Diva - Spec.allium
+
+-- Scope: Diva, a macOS menu bar app for dictation: the text appears live
+--   in the focused text field while I speak and corrects itself there.
+--   It consists of the menu bar app (speech model, microphone, hotkey,
+--   settings, warnings) and an input method in the same bundle that only
+--   writes into the field what the app gives it.
+-- Includes: a fixed hotkey that starts and stops dictation; switching to
+--   Diva's input source and back; live text as marked text in the field,
+--   replaced on every new recognition, confirmed text committed as it
+--   comes; a profile per app (Return before start, Return after commit,
+--   language); loading the speech model; checking the microphone
+--   permission and Diva's input source; a warning tone when Diva refuses;
+--   plain-text warnings in the menu; quit.
+-- Excludes (0.1.0 holds only what the yardstick needs):
+--   - Recording another hotkey (fixed ⇧F12)
+--   - Keys other than Return before start and after commit
+--   - Start at login as a setting (macOS login items still work)
+--   - Hiding Diva's input source from the input source list
+--   - Sounds for start and end; a menu bar icon that shows listening
+--   - Separate messages for downloading the model or a missing network
+--   - Word lists, an interface for other programs to supply profiles,
+--     LLM correction or clean-up, writing in dialect, a smaller model,
+--     committing after a pause in speech
+--   - Cancelling inside Diva: editing, deleting or not sending the text is
+--     the job of the app with the text field
+--   - Checking whether the hotkey is taken by another app
+-- Source: event model in "Diva/Spec/Event Model" (Braindump vault) and
+--   the spike in ime-spike/ of this repo; hints only, this file is
+--   complete without them.
+-- Purpose: I dictate into any text field on the Mac; the text appears
+--   live in the field and corrects itself there, fast enough for chat in
+--   a game.
+-- Yardstick: good enough when
+--   1. in World of Warcraft the hotkey (also sent as a synthetic key press
+--      by Telekin, my controller app) starts dictation; an English
+--      sentence stands in the chat field after about 1 s, corrects itself
+--      while I speak, the next press commits it and Diva sends it with
+--      Return
+--   2. a long German dictation in Claude Code stays as fluid at the end
+--      as at the start
+--   3. the game keeps running smoothly while I dictate
+--   4. after stopping, my own keyboard layout is active again
+-- Failure: text appears only after speaking, gets lost, goes anywhere
+--   but the text field, or a long dictation slows down.
+-- Delivery: built locally and installed into /Applications with one
+--   install command (make install); signed with my Apple Development
+--   certificate, so the microphone permission survives rebuilds.
+-- Forms: behaviour in this file (checked by allium check). No UI file:
+--   the menu and the settings window are plain and need no styling.
+-- Fixed:
+--   - Purpose, Yardstick, Failure and Delivery above
+--   - What I say stays on the Mac: sound and recognized text go only into
+--     the text field I dictate into; Diva sends none of it anywhere else.
+--     Downloading models (the first one, updates, another model) is
+--     allowed at any time; nothing I said goes with it.
+--   - The text is live in the field (marked text of an input method), not
+--     in an overlay and not pasted at the end.
+--   Everything else is decided unless marked open; @guidance is open
+--   (Spec defaults).
+
+------------------------------------------------------------
+-- Given
+------------------------------------------------------------
+
+given {
+    app: Diva
+}
+
+------------------------------------------------------------
+-- External Entities
+------------------------------------------------------------
+
+-- The person using Diva; there is only one.
+external entity User {}
+
+-- macOS, the speech recognizer and the app with the focused text field,
+-- seen through Diva's translation layers.
+external entity System {}
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum ModelState { loading | ready | failed }
+
+enum MicrophoneState { granted | missing | undecided }
+
+enum DictationStatus { listening | committing }
+
+enum RefuseReason { model_not_ready | no_microphone | no_input_source | no_text_field }
+
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Diva {
+    model_state: ModelState
+    model_failure: String?          -- why loading failed, for the menu
+    microphone: MicrophoneState
+    input_source_ready: Boolean
+    input_source_failure: String?   -- why Diva's input source could not be enabled
+    own_bundle_id: String
+    dictations: Dictation with app = this
+    current: dictations where status in {listening, committing}
+}
+
+-- What Diva does in one app, found by the app of the focused text field.
+-- Stored in the settings file; survives restarts.
+entity Profile {
+    bundle_id: String               -- how macOS identifies the app; the same across its updates
+    name: String                    -- as macOS showed it when the profile was added
+    return_before_start: Boolean
+    return_after_commit: Boolean
+    language: String?               -- ISO 639-1 code passed to the recognizer as a hint; null: it detects the language
+}
+
+-- One dictation, from the hotkey until the text is committed. At most one
+-- at a time.
+entity Dictation {
+    app: Diva
+    target_bundle_id: String?       -- the app of the text field it writes into
+    language: String?
+    status: DictationStatus
+    previous_input_source: String   -- the input source active before, restored at the end
+    committed: String               -- text already committed into the field during this dictation
+    marked: String                  -- the marked (provisional) text after it
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    hotkey: String = "⇧F12"
+    -- Parakeet's sliding window confirms by time, not by silence: from
+    -- this much audio on (FluidAudio's default).
+    min_audio_for_confirmation: Duration = 10.seconds
+    first_text_after: Duration = 1.seconds
+}
+
+------------------------------------------------------------
+-- Rules: getting ready
+------------------------------------------------------------
+
+rule AppStarts {
+    when: AppStarted(microphone, input_source_ready, input_source_failure?)
+    ensures:
+        app.model_state = loading
+        app.model_failure = null
+        app.microphone = microphone
+        app.input_source_ready = input_source_ready
+        app.input_source_failure = input_source_failure
+        ModelLoadRequested()
+
+    -- At start Diva enables its own input source itself if it isn't (also
+    -- after I removed it in System Settings); it then shows in my input
+    -- source list. input_source_ready reports the result.
+}
+
+rule ModelLoads {
+    when: ModelLoaded()
+    ensures: app.model_state = ready
+
+    -- Loading downloads the model first when it isn't on the Mac; the menu
+    -- shows the same line ("Modell lädt …") meanwhile. On this Mac the
+    -- model is on disk already and loads in about 16 s.
+}
+
+rule ModelLoadFails {
+    when: ModelLoadFailed(reason)
+    ensures:
+        app.model_state = failed
+        app.model_failure = reason
+}
+
+rule MicrophoneChanges {
+    when: MicrophoneChecked(state)
+    requires: state != app.microphone
+    ensures: app.microphone = state
+
+    -- Checked at start, whenever Diva's settings come to the front, and on
+    -- every hotkey press, so a permission granted or withdrawn in System
+    -- Settings counts without a restart.
+}
+
+------------------------------------------------------------
+-- Rules: dictation
+------------------------------------------------------------
+
+-- The hotkey while nothing runs. A profile's Return before start is
+-- pressed first (in WoW it opens the chat); only after it does Diva check
+-- for a focused text field, reported in has_text_field.
+rule HotkeyStartsDictation {
+    when: HotkeyPressedToStart(target_bundle_id?, has_text_field, active_input_source)
+    let profile = Profile{bundle_id: target_bundle_id}
+    requires: app.current.count = 0
+    requires: app.model_state = ready
+    requires: app.microphone in {granted, undecided}
+    requires: app.input_source_ready
+    requires: has_text_field
+    ensures:
+        Dictation.created(
+            app: app,
+            target_bundle_id: target_bundle_id,
+            language: if exists profile: profile.language else: null,
+            status: listening,
+            previous_input_source: active_input_source,
+            committed: "",
+            marked: ""
+        )
+        InputSourceSwitchedToDiva()
+        ListeningStarted()
+
+    -- With the microphone undecided, macOS asks on this first dictation;
+    -- the dictation waits for the answer, and a "no" ends it like
+    -- HotkeyRefused with no_microphone.
+}
+
+rule HotkeyRefused {
+    when: HotkeyPressedToStart(target_bundle_id?, has_text_field, active_input_source)
+    requires: app.current.count = 0
+    requires: app.model_state != ready or app.microphone = missing
+        or not app.input_source_ready or not has_text_field
+    ensures:
+        WarningTonePlayed()
+        DictationRefused(
+            reason: if app.model_state != ready: model_not_ready
+                else if app.microphone = missing: no_microphone
+                else if not app.input_source_ready: no_input_source
+                else: no_text_field
+        )
+
+    -- Nothing else happens: no input source switch. A Return already
+    -- pressed before start is not taken back.
+}
+
+-- What the recognizer hears right now: confirmed only grows, volatile may
+-- change completely. Confirmed text beyond what is committed is committed
+-- into the field at once; the rest stays marked.
+rule TextHeard {
+    when: TextRecognized(d, confirmed, volatile)
+    requires: d.status = listening
+    ensures:
+        if confirmed.length > d.committed.length:
+            TextCommittedIntoField(d, confirmed.substring(d.committed.length))
+            d.committed = confirmed
+        d.marked = volatile
+        MarkedTextShown(d, volatile)
+
+    @guidance
+        -- The recognizer re-decodes only a sliding window (FluidAudio's
+        -- SlidingWindowAsrManager in ime-spike's dependency), so a long
+        -- dictation stays as fast as a short one (yardstick 2). The spike
+        -- re-decoded everything and slowed down with length. A short chat
+        -- line (< min_audio_for_confirmation) stays marked until stop.
+}
+
+rule HotkeyStopsDictation {
+    when: HotkeyPressedToStop(d)
+    requires: d.status = listening
+    ensures:
+        d.status = committing
+        FinalRecognitionRequested(d)
+
+    -- The hotkey while Diva is committing is ignored (no rule matches).
+}
+
+rule FocusLeavesField {
+    when: FocusLeft(d)
+    requires: d.status = listening
+    ensures:
+        d.status = committing
+        FinalRecognitionRequested(d)
+
+    -- Like the hotkey, as Apple's dictation does: the text so far is
+    -- committed into the field it was dictated into.
+}
+
+-- The recognizer has decoded the rest. It is committed (possibly empty),
+-- then the input source goes back, then the profile's Return.
+rule DictationCommits {
+    when: FinalTextRecognized(d, rest)
+    let profile = Profile{bundle_id: d.target_bundle_id}
+    requires: d.status = committing
+    ensures:
+        TextCommittedIntoField(d, rest)
+        InputSourceRestored(d.previous_input_source)
+        if exists profile and profile.return_after_commit:
+            ReturnPressed()
+        not exists d
+
+    -- Return comes only after the commit: only Diva knows when the text is
+    -- final, which is why Telekin sends just the hotkey. Return is pressed
+    -- even when nothing was recognized (in WoW it closes the empty chat).
+    -- The committed rest is the final recognition, not necessarily the
+    -- last marked text.
+}
+
+------------------------------------------------------------
+-- Rules: profiles
+------------------------------------------------------------
+
+rule AddProfile {
+    when: AddProfile(user, bundle_id, name)
+    requires: not Profiles.any(p => p.bundle_id = bundle_id)
+    requires: bundle_id != app.own_bundle_id
+    ensures: Profile.created(
+        bundle_id: bundle_id,
+        name: name,
+        return_before_start: false,
+        return_after_commit: false,
+        language: null
+    )
+
+    -- Chosen from the apps running now that have a Dock icon, without Diva
+    -- and without apps that have a profile; "Keine weiteren Apps offen"
+    -- when none is left.
+}
+
+rule ChangeProfile {
+    when: ChangeProfile(user, profile, return_before_start, return_after_commit, language?)
+    ensures:
+        profile.return_before_start = return_before_start
+        profile.return_after_commit = return_after_commit
+        profile.language = language
+}
+
+rule RemoveProfile {
+    when: RemoveProfile(user, profile)
+    ensures: not exists profile
+
+    -- No confirmation: a profile is quickly made again.
+}
+
+------------------------------------------------------------
+-- Rules: quit
+------------------------------------------------------------
+
+rule QuitWhileDictating {
+    when: Quit(user)
+    requires: app.current.count > 0
+    ensures:
+        for d in app.current:
+            if d.status = listening:
+                d.status = committing
+                FinalRecognitionRequested(d)
+        QuitAfterCommit()
+
+    -- Diva quits only after DictationCommits: no text is lost. After quit
+    -- it holds neither the model nor the microphone; no menu bar icon, the
+    -- hotkey does nothing.
+}
+
+rule QuitIdle {
+    when: Quit(user)
+    requires: app.current.count = 0
+    ensures: DivaQuit()
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface MenuBar {
+    facing user: User
+
+    exposes:
+        app.model_state
+        app.model_failure
+        app.microphone
+        app.input_source_ready
+        app.input_source_failure
+
+    provides:
+        Quit(user)
+
+    -- Plain text, no styling. Lines on top only while they hold:
+    -- "Modell lädt …" (loading, also while downloading); "Modell konnte
+    -- nicht geladen werden: <reason>"; "Mikrofon nicht freigegeben:
+    -- Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon";
+    -- "Eingabequelle fehlt: <reason>". Then "Einstellungen …" and
+    -- "Beenden".
+}
+
+surface Settings {
+    facing user: User
+
+    exposes:
+        for p in Profiles:
+            p.name
+            p.return_before_start
+            p.return_after_commit
+            p.language
+
+    provides:
+        AddProfile(user, bundle_id, name)
+        for p in Profiles:
+            ChangeProfile(user, p, return_before_start, return_after_commit, language?)
+            RemoveProfile(user, p)
+
+    -- One row per profile: name, "Return vorher", "Return nachher", a
+    -- language menu ("automatisch" plus the recognizer's languages); "+"
+    -- and "–" below. No styling effort.
+}
+
+surface SystemEvents {
+    facing system: System
+
+    provides:
+        AppStarted(microphone, input_source_ready, input_source_failure?)
+        ModelLoaded()
+        ModelLoadFailed(reason)
+        MicrophoneChecked(state)
+        HotkeyPressedToStart(target_bundle_id?, has_text_field, active_input_source)
+        for d in app.current:
+            HotkeyPressedToStop(d)
+            FocusLeft(d)
+            TextRecognized(d, confirmed, volatile)
+            FinalTextRecognized(d, rest)
+
+    -- The hotkey is global and fires on synthetic key presses too (Telekin
+    -- posts them). Which of HotkeyPressedToStart and HotkeyPressedToStop it
+    -- is depends on whether a dictation runs.
+}
