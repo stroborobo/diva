@@ -2,3 +2,5 @@ testdata/
 .DS_Store
 ime-spike/build/
 ime-spike/.build/
+.direnv/
+.claude/settings.local.json

@@ -29,3 +29,12 @@ Experiment: an input method that replaces its marked text on its own
 timer, the way live dictation would. `make -C ime-spike install`, then add
 "Diva Spike" under System Settings → Keyboard → Input Sources and press
 `d` in a text field while it is active.
+
+## Status
+
+Spec 0.1.0 handed over from the vault (`spec/`); the app is not built
+yet. `asr-bench` and `ime-spike` are the experiments that led to it.
+
+## Entscheidungen
+
+Decisions on open points of the spec go here.
