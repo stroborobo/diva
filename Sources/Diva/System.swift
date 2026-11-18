@@ -106,41 +106,59 @@ enum InputSource {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods/DivaIME.app")
     }
 
-    private static func version(_ url: URL) -> Int {
-        Int((Bundle(url: url)?.infoDictionary?["CFBundleVersion"] as? String) ?? "") ?? 0
+    private static func version(_ url: URL) -> String? {
+        Bundle(url: url)?.infoDictionary?["CFBundleVersion"] as? String
     }
 
-    /// Copies the bundled input method to where macOS loads it from when it
-    /// is missing or older, registers and enables it. Returns the state the
-    /// rules call input_source_ready, and why not.
-    static func ensureReady() -> (ready: Bool, failure: String?) {
+    /// Whether macOS lists the source among the enabled ones (read only).
+    private static func enabled() -> Bool {
+        !((TISCreateInputSourceList([kTISPropertyBundleID: Wire.imeBundleID] as CFDictionary, false)?
+            .takeRetainedValue() as? [TISInputSource]) ?? []).isEmpty
+    }
+
+    /// Read-only: what the rules call input_source_ready, and why not. Safe to
+    /// call as often as needed. It never calls TISEnableInputSource: macOS
+    /// answers noErr, changes nothing, and opens System Settings by itself.
+    static func status() -> (ready: Bool, failure: String?) {
+        guard diva() != nil else { return (false, "macOS kennt die Eingabequelle nicht") }
+        return enabled() ? (true, nil) : (false, "„Diva“ fehlt unter Tastatur → Texteingabe → Eingabequellen")
+    }
+
+    /// At start: copies the bundled input method to where macOS loads it from
+    /// when it is missing or older, and registers it only when macOS does not
+    /// know it (see `imeInstallPlan`). The files are replaced in one step, so
+    /// the source never disappears while it is enabled.
+    static func install() -> String? {
         let fm = FileManager.default
+        let plan = imeInstallPlan(installedVersion: fm.fileExists(atPath: imeInstalled.path) ? version(imeInstalled) ?? "" : nil,
+                                  bundledVersion: version(imeInside) ?? "0", knownToSystem: diva() != nil)
+        guard fm.fileExists(atPath: imeInside.path) else { return "DivaIME.app fehlt im Bundle" }
         do {
-            if !fm.fileExists(atPath: imeInstalled.path) || version(imeInstalled) < version(imeInside) {
-                guard fm.fileExists(atPath: imeInside.path) else { return (false, "DivaIME.app fehlt im Bundle") }
+            if plan.copy {
+                try fm.createDirectory(at: imeInstalled.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let staged = imeInstalled.deletingLastPathComponent().appendingPathComponent(".DivaIME.new.app")
+                try? fm.removeItem(at: staged)
+                try fm.copyItem(at: imeInside, to: staged)
+                if fm.fileExists(atPath: imeInstalled.path) {
+                    _ = try fm.replaceItemAt(imeInstalled, withItemAt: staged)
+                } else {
+                    try fm.moveItem(at: staged, to: imeInstalled)
+                }
+                // The running old input method would keep serving; the next use starts the new one.
                 for app in NSRunningApplication.runningApplications(withBundleIdentifier: Wire.imeBundleID) {
                     app.terminate()
                 }
-                try fm.createDirectory(at: imeInstalled.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if fm.fileExists(atPath: imeInstalled.path) { try fm.removeItem(at: imeInstalled) }
-                try fm.copyItem(at: imeInside, to: imeInstalled)
+                // Launch Services needs to know the bundle, or macOS has no name for it.
+                LSRegisterURL(imeInstalled as CFURL, true)
+            }
+            if plan.register {
                 let status = TISRegisterInputSource(imeInstalled as CFURL)
-                guard status == noErr else { return (false, "TISRegisterInputSource: \(status)") }
+                if status != noErr { return "TISRegisterInputSource: \(status)" }
             }
         } catch {
-            return (false, error.localizedDescription)
+            return error.localizedDescription
         }
-        guard let source = diva() else { return (false, "macOS kennt die Eingabequelle nicht") }
-        // TISEnableInputSource answers noErr for a third-party input method
-        // but changes nothing (macOS 27.2, probe/tis-enable); it is tried
-        // anyway, and enabled-ness is read from the list of enabled sources.
-        func enabled() -> Bool {
-            !((TISCreateInputSourceList([kTISPropertyBundleID: Wire.imeBundleID] as CFDictionary, false)?
-                .takeRetainedValue() as? [TISInputSource]) ?? []).isEmpty
-        }
-        if !enabled() { TISEnableInputSource(source) }
-        return enabled() ? (true, nil)
-            : (false, "„Diva“ fehlt unter Tastatur → Texteingabe → Eingabequellen")
+        return nil
     }
 }
 

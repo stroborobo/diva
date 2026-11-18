@@ -36,7 +36,9 @@ final class Controller: ObservableObject {
         if !hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
             NSLog("Diva: ⇧F12 could not be registered")
         }
-        let input = InputSource.ensureReady()
+        let installFailure = InputSource.install()
+        var input = InputSource.status()
+        if let installFailure, !input.ready { input.failure = installFailure }
         send(.appStarted(modelOnDisk: Recognizer.modelOnDisk(), microphone: Permissions.microphone(),
                          accessibility: Permissions.accessibility(), inputSourceReady: input.ready,
                          inputSourceFailure: input.failure))
@@ -46,7 +48,7 @@ final class Controller: ObservableObject {
     func recheck() {
         send(.microphoneChecked(Permissions.microphone()))
         send(.accessibilityChecked(Permissions.accessibility()))
-        let input = InputSource.ensureReady()
+        let input = InputSource.status()
         send(.inputSourceChecked(ready: input.ready, failure: input.failure))
     }
 
