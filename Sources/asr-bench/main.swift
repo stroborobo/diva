@@ -196,8 +196,11 @@ enum Terminal {
 
 func makeEngine(_ key: String, lang: Lang, wordsFile: String?, prompt: String?, boost: Float?, publish: @escaping Publish) throws -> any Engine {
     let words = try wordsFile.map { try String(contentsOfFile: $0, encoding: .utf8)
-        .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty } } ?? []
+        .split(whereSeparator: \.isNewline)
+        // FluidAudio's list format: "term: alias, ..." and # comments; the
+        // engines without alias support get the term alone
+        .map { ($0.split(separator: ":", maxSplits: 1).first ?? "").trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty && !$0.hasPrefix("#") } } ?? []
     switch key {
     case "apple": return Apple(locale: Locale(identifier: lang.locale), dictation: false, words: words, publish: publish)
     case "dictation": return Apple(locale: Locale(identifier: lang.locale), dictation: true, words: words, publish: publish)

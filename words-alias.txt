@@ -1,0 +1,27 @@
+# words-test.txt plus what the recognizers heard instead (term: alias, ...)
+# and chat words. Aliases come from the same recordings they are scored on,
+# so their gain is an upper bound until new recordings confirm it.
+Gelmni: Gelmi, Gelny, Gommy, Gelm
+Robin Hoodrichz: Robin Hood Rich, Robin Hoodridge, Robin Hoodridges
+Edvin Hardrade
+Holy Dudé
+Croker Whiterose: Kroger Whiterose, Croker White Rose
+Thorwin
+Chok'sul: Chucksu, Chuck sul, Chucks, Cheks
+Bingels: bingles
+Westfall: Westfield
+Sentinel Hill
+Hogger
+Gryan Stoutmantle: grind stop metal, Grion Stout Mantel, grind stout
+Defias Pillager
+Deadmines: dead minds, dead mines
+Cruel Barb
+LFG
+LFM
+DPS
+brb
+Whisper
+Party
+Guild
+Roll
+res
