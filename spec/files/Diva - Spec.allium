@@ -358,7 +358,7 @@ rule FieldFound {
         ListeningStarted(d)
 
     -- The "…" shows at once that Diva listens; the first recognized text
-    -- replaces it.
+    -- replaces it. It is a placeholder, never committed as text.
 }
 
 rule NoFieldFound {
@@ -429,7 +429,7 @@ rule FocusLeavesField {
     when: FocusLeft(d)
     requires: d.status in {starting, listening}
     ensures:
-        if d.status = listening:
+        if d.status = listening and d.marked != "…":
             TextCommittedIntoField(d, d.marked)
         InputSourceRestored(d.previous_input_source)
         RecognitionDiscarded(d)
