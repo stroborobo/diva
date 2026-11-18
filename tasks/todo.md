@@ -6,11 +6,11 @@
   - Accept: `make build` makes `build/Diva.app` containing `Contents/Resources/DivaIME.app`, both signed; `LSUIElement` set for Diva; entry point is a plain `main()` in each target.
   - Verify: `make build`; `codesign --verify --deep build/Diva.app`.
   - Files: `Package.swift`, `Makefile`, `Sources/*/main.swift`, two `Info.plist`. Scope M.
-- [x] **2. Hotkey probe → real hotkey** (Q2)
+- [ ] **2. Hotkey probe → real hotkey** (built; needs a check on the real UI, see the report) (Q2)
   - Accept: ⇧F12 starts/stops via Carbon; a synthetic CGEvent press from a process with Accessibility fires it (probe result recorded in `probe/README.md`); no permission prompt.
   - Verify: `probe/hotkey-synthetic` rerun; unit test of the toggle (Start vs Stop) in DivaCore.
   - Files: `probe/hotkey-synthetic/`, `Sources/Diva/Hotkey.swift`. Scope S.
-- [x] **3. IME + IPC + install/register**
+- [ ] **3. IME + IPC + install/register** (built; needs a check on the real UI, see the report)
   - Accept: `make install` puts `Diva.app` in /Applications; at start Diva copies the IME to `~/Library/Input Methods` if missing/older, registers and tries to enable it; the app can send marked text and a commit to a focused TextEdit field and the IME reports "lost field" back; round trip measured in `probe/`.
   - Verify: manual in TextEdit; log of round-trip times.
   - Files: `Sources/DivaIME/*`, `Sources/Diva/InputSource.swift`, `Sources/DivaCore/Wire.swift`. Scope M.
@@ -24,11 +24,11 @@
   - Accept: all spec rules for dictation (starting/listening/committing, refusal reasons, FocusLeaves, quitting flag, DictationCommits order: commit → restore source → Return) as pure functions with tests, including: confirmed that doesn't extend committed commits nothing; hotkey while starting/committing ignored.
   - Verify: `swift test`.
   - Files: `Sources/DivaCore/*`, `Tests/DivaCoreTests/*`. Scope M.
-- [x] **5. Recognizer: microphone → confirmed/volatile**
+- [x] **5. Recognizer: microphone → confirmed/volatile** (own windowing; verified on a WAV, microphone path by hand)
   - Accept: `SlidingWindowAsrManager` streams the mic; `TextRecognized` events carry confirmed+volatile; `finish()` gives the final rest; reset per dictation; first volatile text ≤ ~1 s after start (measured).
   - Verify: replay a WAV from `testdata/` through it and assert the events; live check by hand.
   - Files: `Sources/Diva/Recognizer.swift`, `Tests`. Scope M.
-- [x] **6. Dictation end to end (no Return yet)**
+- [ ] **6. Dictation end to end (no Return yet)** (built; needs a check on the real UI, see the report)
   - Accept: hotkey → source switches to Diva → marked text follows speech → hotkey → rest committed → previous source restored (yardstick 4); text lands in the field it started in.
   - Verify: manual in TextEdit; log shows event order.
   - Files: `Sources/Diva/Dictation.swift`. Scope M.
@@ -40,15 +40,15 @@
 
 - [x] **7. Profile store** — strict JSON, atomic write, unknown key = visible error; tests.
   - Files: `Sources/DivaCore/Profiles.swift`, tests. Scope S.
-- [x] **8. Return keys and field check** (Q1)
+- [ ] **8. Return keys and field check** (built; needs a check on the real UI, see the report) (Q1)
   - Accept: Return before start via CGEvent, then after `field_check_after` (150 ms) a field check; none → warning tone, no Return after; Return after commit; Return even for empty text; Accessibility is required only for profiles with Return.
   - Verify: unit tests for the rule paths; manual in a profile'd app.
   - Files: `Sources/Diva/Keys.swift`, `Sources/Diva/FieldCheck.swift`. Scope M.
-- [x] **9. Menu and settings window**
+- [ ] **9. Menu and settings window** (built; needs a check on the real UI, see the report)
   - Accept: menu lines exactly as spec (model fehlt/lädt/…, Mikrofon, Bedienungshilfen, Eingabequelle), "Einstellungen …", "Beenden"; settings with buttons (Herunterladen, Erneut versuchen, Freigeben, Systemeinstellungen öffnen), profile rows with Return vorher/nachher, language menu, "+" (running apps with Dock icon, "Keine weiteren Apps offen") and "–"; permissions re-checked when the window comes to front and on every hotkey; settings shown at start if something is missing; Diva downloads nothing on its own.
   - Verify: manual; state→lines mapping unit tested.
   - Files: `Sources/Diva/Menu.swift`, `Settings.swift`. Scope M.
-- [x] **10. Quit and focus loss**
+- [ ] **10. Quit and focus loss** (built; needs a check on the real UI, see the report)
   - Accept: quit while committing waits, while starting drops; FocusLeft commits marked text, restores source, no Return; after quit no model/mic/icon/hotkey.
   - Verify: core tests; manual.
   - Files: `Sources/Diva/*`. Scope S.
@@ -58,6 +58,6 @@
 
 ## Phase 4: Done
 
-- [x] **11. Perf, install, README, report**
+- [ ] **11. Perf, install, README, report** (built; needs a check on the real UI, see the report)
   - Accept: 3-minute German dictation has constant latency (logged); `make install` works from clean; README states spec commit and Entscheidungen; report committed.
   - Verify: log numbers; `make install`.
