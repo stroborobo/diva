@@ -19,3 +19,4 @@ One line per probe: what it showed.
   - Two decodes in a row can skip the same phrase (1 of 8 lost). Not confirming from a decode with more than 2 words fewer than the most since the last cut: 9 of 10, one "dann dann".
   - A first new word equal to the last confirmed one that starts within 0.2 s of its end is the same word heard again: 14 of 15 clean, one capital "Gerade" after "dupliziert" (the model also writes "dupliziert? Gerade," inside one segment).
   - The tail was present in every run, also without silence after the audio (`--no-pad`).
+- `windowed/` without a script replays a kept recording (`make replay REC=…wav`): prints each step, the final text, the text committed when it was recorded, and doubled words. Tried on the `say` speech converted to a 16 kHz WAV like Diva's recordings.
