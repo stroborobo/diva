@@ -123,7 +123,14 @@ final class Controller: ObservableObject {
             return
         }
         let own = Bundle.main.bundleIdentifier
-        log("reactivate: activating Diva \(sinceHotkey)")
+        // Diva's own windows (Settings, often open in the background) would
+        // come to the front over the app when Diva activates: they are taken
+        // off screen for the moment and put back behind the app afterwards.
+        // Titled only: the menu bar item is a window too.
+        let windows = NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }
+        windows.forEach { $0.orderOut(nil) }
+        defer { windows.forEach { $0.orderBack(nil) } }
+        log("reactivate: activating Diva \(sinceHotkey), \(windows.count) of its windows taken off screen meanwhile")
         NSApp.activate()
         let diva = await waitForFrontmost(own)
         log("reactivate: Diva \(diva ? "frontmost" : "not frontmost after 300 ms") \(sinceHotkey); activating \(id)")
