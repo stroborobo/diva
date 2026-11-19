@@ -1,8 +1,9 @@
-// The windowing of Sources/Diva/Recognizer.swift (DivaCore.Windowing) fed from
-// an audio file in real time, cut right after the last spoken sample as if
-// ⇧F12 came at once. Prints each step, then checks the final text against
-// the script that was spoken:
-//   windowed <audio> <script.txt> [--quiet] [--no-pad]
+// What Sources/Diva/Recognizer.swift does (DivaCore.Hearing: VAD, windowing,
+// steady marked text) fed from an audio file in real time, cut right after
+// the last spoken sample as if ⇧F12 came at once. Prints each step and the
+// metrics (marked-text changes, flicker, seam capitals), then checks the
+// final text against the script that was spoken:
+//   windowed <audio> [<script.txt>] [--quiet] [--no-pad] [--no-vad]
 // Exit 1 when a word is doubled that the script does not double, when a word
 // is capitalized after a seam that the script writes in lower case, or when
 // three script words in a row are lost, or the script's last two words are
@@ -65,6 +66,34 @@ func trimmed(_ s: [Float]) -> [Float] {
     return Array(s[...last])
 }
 
+/// Flicker: a shown marked text that comes back within a second (audio time)
+/// after it was replaced. Seam capitals: the first word after a cut written
+/// with a capital although the word before ends no sentence.
+struct Metrics {
+    var history: [(t: Double, shown: String)] = []
+    var changes = 0, flicker = 0
+    var seams: [Int] = []
+
+    mutating func shown(_ text: String, at t: Double) {
+        guard history.last?.shown != text else { return }
+        changes += 1
+        if history.dropLast().contains(where: { $0.t >= t - 1 && $0.shown == text }) { flicker += 1 }
+        history.append((t, text))
+    }
+
+    func seamCapitals(_ confirmed: [Word]) -> [String] {
+        seams.filter { i in
+            guard i > 0, i < confirmed.count, let first = confirmed[i].text.first, first.isUppercase,
+                  let end = confirmed[i - 1].text.last else { return false }
+            return !".?!:".contains(end)
+        }.map { "\(confirmed[$0 - 1].text) \(confirmed[$0].text)" }
+    }
+
+    func report(_ confirmed: [Word]) -> String {
+        "metrics: \(changes) marked-text changes, \(flicker) flicker (back within 1 s), \(seamCapitals(confirmed).count) seam capitals of \(seams.count) seams: \(seamCapitals(confirmed).joined(separator: ", "))"
+    }
+}
+
 func main() async throws {
     let args = CommandLine.arguments
     guard args.count >= 2 else { print("usage: windowed <audio> [<script.txt>] [--quiet] [--no-pad]"); exit(2) }
@@ -90,43 +119,58 @@ func main() async throws {
     let raw = try AudioConverter().resampleBuffer(buf)
     let audio = script == nil ? raw : trimmed(raw)
 
-    var windowing = Windowing()
+    // DivaCore.Hearing as Recognizer drives it: VAD per chunk, decode only
+    // when new speech arrived. --no-vad rates every chunk as speech.
+    let vad = try await VadManager()
+    var vadState = await vad.makeStreamState()
+    let useVad = !args.contains("--no-vad")
+    var hearing = Hearing()
+    var metrics = Metrics()
     var justCut = false
-    var segment: [Float] = []
     var fed = 0
     let start = Date()
     // audio arrives in real time: decode whatever has "been spoken" by now
     while fed < audio.count {
         let due = min(audio.count, Int(Date().timeIntervalSince(start) * 16_000))
-        segment += audio[fed..<due]
+        hearing.append(Array(audio[fed..<due]))
         fed = due
-        guard segment.count >= 5_333 else { try await Task.sleep(for: .milliseconds(40)); continue }
+        while let chunk = hearing.nextChunk {
+            let r = try await vad.processStreamingChunk(chunk, state: vadState)
+            vadState = r.state
+            hearing.rated(probability: useVad ? r.probability : 1)
+        }
+        guard hearing.due else { try await Task.sleep(for: .milliseconds(40)); continue }
+        let segment = hearing.segment
         let words = try await decode(segment)
-        let windowsBefore = windowing.windows
-        let contextBefore = windowing.contextSeconds
-        let drop = windowing.update(words: words, segmentDuration: Double(segment.count) / 16_000)
+        let windowsBefore = hearing.windowing.windows
+        let contextBefore = hearing.windowing.contextSeconds
+        let shown = hearing.decoded(words, count: segment.count)
+        let windowing = hearing.windowing
         if ProcessInfo.processInfo.environment["SEAMS"] != nil {
             let fmt = { (ws: ArraySlice<Word>) in ws.map { String(format: "%@ %.2f-%.2f", $0.text, $0.start, $0.end) }.joined(separator: " | ") }
             if justCut { print("  after cut, context \(String(format: "%.2f", contextBefore)): \(fmt(words.prefix(8)))"); justCut = false }
             if windowing.windows > windowsBefore {
-                print("CUT drop \(String(format: "%.2f", drop)) context now \(String(format: "%.2f", windowing.contextSeconds)); last confirmed \(fmt(windowing.confirmed.suffix(3))); decode \(fmt(words.suffix(from: max(0, words.count - 12))))")
+                print("CUT context now \(String(format: "%.2f", windowing.contextSeconds)); last confirmed \(fmt(windowing.confirmed.suffix(3))); decode \(fmt(words.suffix(from: max(0, words.count - 12))))")
                 justCut = true
             }
         }
-        segment.removeFirst(min(segment.count, Int(drop * 16_000)))
+        // the next word confirmed comes after this seam
+        if windowing.windows > windowsBefore { metrics.seams.append(windowing.confirmed.count) }
+        metrics.shown(shown.marked, at: Double(fed) / 16_000)
         if !quiet {
-            let t = windowing.text
-            print(String(format: "%5.2fs seg %.1fs | %@ |%@", Date().timeIntervalSince(start),
-                         Double(segment.count) / 16_000, String(t.confirmed.suffix(60)), t.marked))
+            print(String(format: "%5.2fs seg %.1fs speech %.1fs | %@ |%@", Date().timeIntervalSince(start),
+                         Double(hearing.segment.count) / 16_000, hearing.speech.seconds, String(shown.confirmed.suffix(60)), shown.marked))
         }
     }
-    // the stop: one last decode of the rest, as Recognizer.finish does
+    // the stop: the last decodes of the rest, as Recognizer.finish does
+    hearing.flush()
     let pads = args.contains("--no-pad") ? [0] : [16_000, 24_000]
     var decodes: [[Word]] = []
-    for pad in pads { decodes.append(try await decode(segment + [Float](repeating: 0, count: pad))) }
-    windowing.finish(decodes: decodes)
-    let t = windowing.text
-    let final = t.confirmed + t.marked
+    for pad in pads { decodes.append(try await decode(hearing.segment + [Float](repeating: 0, count: pad))) }
+    let final = hearing.finish(decodes: decodes)
+    let windowing = hearing.windowing
+    print("speech: \(String(format: "%.1f", hearing.speech.seconds)) s of \(String(format: "%.1f", Double(audio.count) / 16_000)) s")
+    print(metrics.report(windowing.confirmed))
     print("final (\(windowing.windows) windows, \(String(format: "%.1f", Double(audio.count) / 16_000)) s):\n\(final)")
 
     guard let script else {

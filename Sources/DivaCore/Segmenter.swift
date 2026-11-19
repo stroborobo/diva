@@ -56,8 +56,9 @@ public enum Segmenter {
 /// decode with clearly fewer words than an earlier one of the same audio
 /// (the audio only grows, so the words should too).
 public struct Windowing: Equatable, Sendable {
-    /// Confirmed audio kept before each cut.
-    public static let context = 2.0
+    /// Confirmed audio kept before each cut. Hearing passes speech only, so
+    /// this is about the last 3 s of speech before the seam.
+    public static let context = 3.0
 
     public private(set) var confirmed: [Word] = []
     public private(set) var volatile: [Word] = []
@@ -71,6 +72,9 @@ public struct Windowing: Equatable, Sendable {
     private var confirmedEnd = 0.0
     /// The most new words any decode found since the last cut.
     private var most = 0
+    /// The first word after the last seam as the decode that cut wrote it,
+    /// with the speech before it heard.
+    private var seamWord: Word?
     /// Fewer words than `most` by more than this marks a skipping decode;
     /// a good decode may merge a word or two.
     static let skipTolerance = 2
@@ -83,7 +87,7 @@ public struct Windowing: Equatable, Sendable {
     /// One decode of the whole segment (times from the segment's start).
     /// Returns the seconds to drop from the segment's start.
     public mutating func update(words: [Word], segmentDuration: Double) -> Double {
-        let new = fresh(words)
+        let new = lowered(fresh(words))
         let before = previous
         let agreed = zip(new, before).prefix { Self.same($0, $1) }.count
         previous = new
@@ -110,6 +114,7 @@ public struct Windowing: Equatable, Sendable {
         confirmedEnd = lastEnd - drop
         previous = rest.map { Word(text: $0.text, start: $0.start - drop, end: $0.end - drop) }
         most = rest.count
+        seamWord = rest.first
         windows += 1
         return drop
     }
@@ -118,7 +123,7 @@ public struct Windowing: Equatable, Sendable {
     /// new words becomes the final rest. When every one of them skipped a
     /// phrase, the marked text so far has more words and stays.
     public mutating func finish(decodes: [[Word]]) {
-        volatile = (decodes.map(fresh) + [volatile]).max { $0.count < $1.count } ?? volatile
+        volatile = (decodes.map { lowered(fresh($0)) } + [volatile]).max { $0.count < $1.count } ?? volatile
     }
 
     /// Confirmed text, and the marked text with the space that joins it.
@@ -139,6 +144,20 @@ public struct Windowing: Equatable, Sendable {
             return Array(new.dropFirst())
         }
         return new
+    }
+
+    /// A decode that starts at a seam may read its first word as a sentence
+    /// start. That capital is undone, but only when the decode that cut,
+    /// which heard the speech before the word, wrote the same word in lower
+    /// case and the confirmed text ends no sentence. A word the model always
+    /// writes with a capital (a German noun) keeps it.
+    private func lowered(_ new: [Word]) -> [Word] {
+        guard let first = new.first, let seamWord, Self.same(first, seamWord),
+              seamWord.text.first?.isLowercase == true, first.text.first?.isUppercase == true,
+              let end = confirmed.last?.text.last, !".?!:".contains(end) else { return new }
+        var out = new
+        out[0].text = first.text.prefix(1).lowercased() + first.text.dropFirst()
+        return out
     }
 
     /// The same word in two decodes; case and punctuation may change.

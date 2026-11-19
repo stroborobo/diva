@@ -104,6 +104,32 @@ final class WindowingTests: XCTestCase {
         XCTAssertEqual(w.text.marked, " dann erzähle")
     }
 
+    /// After the cut at "dann", the decode that cut wrote "erzähle" in lower
+    /// case; a later decode starting at the seam writes it with a capital.
+    private func capitalAfterTheSeam(lastConfirmed: String = "dann", cutWrote: String = "erzähle") -> String {
+        var w = Windowing()
+        var ws = (0..<22).map { Word(text: "x\($0)", start: 0.3 + Double($0) * 0.35, end: 0.6 + Double($0) * 0.35) }
+        ws.append(Word(text: lastConfirmed, start: 8.0, end: 8.3))
+        ws.append(Word(text: cutWrote, start: 8.6, end: 9.1))
+        _ = w.update(words: ws, segmentDuration: 11.3)
+        let drop = w.update(words: ws, segmentDuration: 11.3)
+        let capital = cutWrote.prefix(1).uppercased() + cutWrote.dropFirst()
+        _ = w.update(words: [Word(text: capital, start: 8.6 - drop, end: 9.1 - drop)], segmentDuration: 11.5 - drop)
+        return w.text.marked
+    }
+
+    func testACapitalTheModelAddsAtTheSeamIsUndone() {
+        XCTAssertEqual(capitalAfterTheSeam(), " erzähle")
+    }
+
+    func testACapitalAfterASentenceEndStays() {
+        XCTAssertEqual(capitalAfterTheSeam(lastConfirmed: "dann."), " Erzähle")
+    }
+
+    func testACapitalTheModelAlsoWroteWithContextStays() {
+        XCTAssertEqual(capitalAfterTheSeam(cutWrote: "Eingabequelle"), " Eingabequelle")
+    }
+
     func testFinishKeepsTheMarkedTextWhenEveryLastDecodeSkipped() {
         var w = Windowing()
         let all = (0..<5).map { Word(text: "w\($0)", start: Double($0), end: Double($0) + 0.5) }

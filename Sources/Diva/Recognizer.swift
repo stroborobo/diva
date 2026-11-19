@@ -4,6 +4,8 @@
 // Diva windows itself: the audio since the last confirmed word is decoded
 // again every time the decoder keeps up (first text after about 1 s), and
 // words are confirmed by DivaCore.Segmenter, so the cost stays bounded.
+// FluidAudio's VAD rates the audio first: DivaCore.Hearing passes only
+// speech on, and decodes only when new speech arrived.
 import AVFoundation
 import DivaCore
 import FluidAudio
@@ -11,10 +13,11 @@ import FluidAudio
 actor Recognizer {
     private var models: AsrModels?
     private var asr: AsrManager?
+    private var vad: VadManager?
     private var engine: AVAudioEngine?
     private var loop: Task<Void, Never>?
     private let buffer = SampleBuffer()
-    private var windowing = Windowing()
+    private var hearing = Hearing()
     /// Every result of this dictation, for the recording.
     private var results: [Recording.Result] = []
     private var language: Language?
@@ -33,12 +36,14 @@ actor Recognizer {
         try await manager.loadModels(models)
         self.models = models
         asr = manager
+        vad = try await VadManager()
         _ = try await decode([Float](repeating: 0, count: 16000))
     }
 
     func unload() async {
         await cancel()
         asr = nil
+        vad = nil
         models = nil
     }
 
@@ -51,15 +56,17 @@ actor Recognizer {
         }
     }
 
-    /// `onText(confirmed, marked, audioHeard)` is called on every new recognition; the
+    /// `onText(confirmed, marked, speechHeard)` is called on every new recognition; the
     /// marked text starts with the space that joins it to the confirmed text.
     func start(language: String?, onText: @escaping @Sendable (String, String, Double) -> Void) async throws {
         guard asr != nil else { throw ASRError.notInitialized }
         await cancel()
         self.language = language.flatMap(Language.init(rawValue:))
-        windowing = Windowing()
+        hearing = Hearing()
         results = []
         buffer.reset()
+        heardUpTo = 0
+        vadState = VadStreamState.initial()
 
         let engine = AVAudioEngine()
         let node = engine.inputNode
@@ -75,28 +82,43 @@ actor Recognizer {
         self.engine = engine
 
         loop = Task { [weak self] in
-            var decoded = 0
-            while !Task.isCancelled {
-                let count = buffer.count
-                // below a third of a second there is nothing worth showing
-                guard count > decoded, count >= 5_333, let self else {
+            while !Task.isCancelled, let self {
+                await self.hear()
+                guard await self.hearing.due else {
                     try? await Task.sleep(for: .milliseconds(40))
                     continue
                 }
-                decoded = count
-                if let text = await self.step(), !Task.isCancelled { onText(text.confirmed, text.marked, Double(buffer.total) / 16_000) }
-                decoded = min(decoded, buffer.count) // the segment may have been trimmed
+                if let text = await self.step(), !Task.isCancelled {
+                    onText(text.confirmed, text.marked, await self.hearing.speech.seconds)
+                }
             }
+        }
+    }
+
+    private var heardUpTo = 0
+    private var vadState = VadStreamState.initial()
+
+    /// Passes the new audio on and has the VAD rate every complete chunk.
+    private func hear() async {
+        let new = buffer.samples(from: heardUpTo)
+        heardUpTo += new.count
+        hearing.append(new)
+        while let chunk = hearing.nextChunk {
+            // Without a rating the chunk counts as speech: better decoded once too often than lost.
+            var probability: Float = 1
+            if let vad, let r = try? await vad.processStreamingChunk(chunk, state: vadState) {
+                vadState = r.state
+                probability = r.probability
+            }
+            hearing.rated(probability: probability)
         }
     }
 
     /// One decode of the current segment; confirms words and trims the audio.
     private func step() async -> (confirmed: String, marked: String)? {
-        let samples = buffer.snapshot()
+        let samples = hearing.segment
         guard let words = try? await decode(samples) else { return nil }
-        let drop = windowing.update(words: words, segmentDuration: Double(samples.count) / 16_000)
-        buffer.drop(first: Int(drop * 16_000))
-        let text = windowing.text
+        let text = hearing.decoded(words, count: samples.count)
         if results.last.map({ $0.confirmed != text.confirmed || $0.marked != text.marked }) ?? true {
             results.append(.init(audioSeconds: Double(buffer.total) / 16_000, confirmed: text.confirmed, marked: text.marked))
         }
@@ -114,7 +136,7 @@ actor Recognizer {
     }
 
     private func summary(finalDecoded: Bool) -> Summary {
-        Summary(windows: windowing.windows, audioSeconds: Double(buffer.total) / 16_000,
+        Summary(windows: hearing.windowing.windows, audioSeconds: Double(buffer.total) / 16_000,
                 finalDecoded: finalDecoded, audio: buffer.everything(), results: results)
     }
 
@@ -127,16 +149,18 @@ actor Recognizer {
         loop?.cancel()
         await loop?.value
         loop = nil
-        let samples = buffer.snapshot()
+        await hear()
+        hearing.flush()
+        let samples = hearing.segment
         var decodes: [[Word]] = []
         if samples.count >= 1_600 {
             for silence in Self.trailingSilence {
                 if let words = try? await decode(samples + silence) { decodes.append(words) }
             }
-            windowing.finish(decodes: decodes)
+            _ = hearing.finish(decodes: decodes)
         }
         let decoded = !decodes.isEmpty
-        let (c, m) = windowing.text
+        let (c, m) = hearing.windowing.text
         results.append(.init(audioSeconds: Double(buffer.total) / 16_000, confirmed: c, marked: m + " (final)"))
         return (c + m, summary(finalDecoded: decoded))
     }
@@ -163,20 +187,17 @@ actor Recognizer {
     }
 }
 
-/// Samples of the current segment, appended by the audio thread.
+/// The dictation's samples, appended by the audio thread.
 final class SampleBuffer: @unchecked Sendable {
     private let lock = NSLock()
-    private var samples: [Float] = []
-    private var heard = 0
     private var all: [Float] = []
 
-    var count: Int { lock.withLock { samples.count } }
-    /// All samples since `reset`, including those already dropped.
-    var total: Int { lock.withLock { heard } }
-    func append(_ new: [Float]) { lock.withLock { samples.append(contentsOf: new); all.append(contentsOf: new); heard += new.count } }
+    /// All samples since `reset`.
+    var total: Int { lock.withLock { all.count } }
+    func append(_ new: [Float]) { lock.withLock { all.append(contentsOf: new) } }
     /// All samples since `reset`, for the recording.
     func everything() -> [Float] { lock.withLock { all } }
-    func snapshot() -> [Float] { lock.withLock { samples } }
-    func reset() { lock.withLock { samples.removeAll(); all.removeAll(); heard = 0 } }
-    func drop(first n: Int) { lock.withLock { samples.removeFirst(min(n, samples.count)) } }
+    /// The samples from index `start` on.
+    func samples(from start: Int) -> [Float] { lock.withLock { start < all.count ? Array(all[start...]) : [] } }
+    func reset() { lock.withLock { all.removeAll() } }
 }
