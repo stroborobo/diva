@@ -34,7 +34,7 @@ timer, the way live dictation would. `make -C ime-spike install`, then add
 
 Menu bar app with a thin input method inside; dictation with live text in
 the focused field. Built from spec 0.1.0, source commit
-`05b544125649ae46c3c7996f53fe4ac5e729048f` (`spec/SOURCE.md`).
+`8e193b26bca696cec7b0ae1f1381ded96ad048e2` (`spec/SOURCE.md`).
 
 ```sh
 make test      # rules and profile file (swift test)
@@ -60,7 +60,9 @@ what is still to check by hand (World of Warcraft with Telekin).
   over distributed notifications, which other processes can read.
 - Profiles: `~/Library/Application Support/Diva/profiles.json`, strict:
   an unknown key is an error, the settings window shows it and nothing is
-  written until the file is fixed.
+  written until the file is fixed. The earlier forms still read:
+  `return_before_start`/`return_after_commit` (true is Return) and a
+  Boolean `reactivate_after_switch`; the next save writes today's form.
 - Hotkey: Carbon `RegisterEventHotKey` for ⇧F12 (no permission needed).
 - The recognizer windows the audio itself (spec Technique; `probe/windowed`):
   segment ≥ 8 s confirms words ending 3 s before the end, cutting in a pause

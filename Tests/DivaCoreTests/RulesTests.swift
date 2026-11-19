@@ -7,8 +7,8 @@ final class RulesTests: XCTestCase {
         s.model = .ready; s.microphone = .granted; s.accessibility = true; s.inputSourceReady = true
         return s
     }
-    private let wow = Profile(bundleID: "wow", name: "WoW", returnBeforeStart: true,
-                              returnAfterCommit: true, language: "en")
+    private let wow = Profile(bundleID: "wow", name: "WoW", keyBeforeStart: .f13,
+                              keyAfterCommit: .return, language: "en")
     private func run(_ s: AppState, _ events: [Event]) -> (AppState, [Effect]) {
         events.reduce((s, [Effect]())) { acc, e in
             let (n, fx) = reduce(acc.0, e); return (n, acc.1 + fx)
@@ -19,15 +19,15 @@ final class RulesTests: XCTestCase {
                                  .fieldChecked(hasTextField: true)]).0
     }
 
-    func testStartPressesReturnThenChecksField() {
+    func testStartPressesTheKeyBeforeThenChecksField() {
         let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de")])
         XCTAssertEqual(s.dictation?.status, .starting)
-        XCTAssertEqual(fx, [.returnPressed, .inputSourceSwitchedToDiva, .fieldCheckRequested(after: .milliseconds(150))])
+        XCTAssertEqual(fx, [.keyPressed(.f13), .inputSourceSwitchedToDiva, .fieldCheckRequested(after: .milliseconds(150))])
     }
 
     func testReactivationIsRequestedBeforeTheFieldCheckUnlessNever() {
         for mode in Reactivation.allCases {
-            var p = wow; p.returnBeforeStart = false; p.reactivateAfterSwitch = mode
+            var p = wow; p.keyBeforeStart = .none; p.reactivateAfterSwitch = mode
             let fx = run(ready(profiles: [p]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de")]).1
             let reactivation: [Effect] = mode == .never ? [] : [.appReactivationRequested(bundleID: "wow", mode)]
             XCTAssertEqual(fx, [.inputSourceSwitchedToDiva] + reactivation + [.fieldCheckRequested(after: .milliseconds(150))])
@@ -50,7 +50,7 @@ final class RulesTests: XCTestCase {
                                                    .fieldChecked(hasTextField: false)])
         XCTAssertNil(s.dictation)
         XCTAssertEqual(fx.suffix(3), [.inputSourceRestored("de"), .warningTonePlayed, .dictationRefused(.noTextField)])
-        XCTAssertEqual(fx.filter { $0 == .returnPressed }.count, 1)
+        XCTAssertEqual(fx.filter { if case .keyPressed = $0 { true } else { false } }, [.keyPressed(.f13)])
     }
 
     func testRefusalReasonsInOrder() {
@@ -65,8 +65,12 @@ final class RulesTests: XCTestCase {
                        .dictationRefused(.noInputSource))
     }
 
-    func testAccessibilityOnlyNeededForReturnProfiles() {
-        var s = ready(profiles: [wow, Profile(bundleID: "plain", name: "P")]); s.accessibility = false
+    func testAccessibilityOnlyNeededForProfilesThatPressAKey() {
+        var s = ready(profiles: [wow, Profile(bundleID: "plain", name: "P"),
+                                 Profile(bundleID: "after", name: "A", keyAfterCommit: .f20)])
+        s.accessibility = false
+        XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: "after", activeInputSource: "x")]).1.last,
+                       .dictationRefused(.noAccessibility))
         XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")]).1.last,
                        .dictationRefused(.noAccessibility))
         XCTAssertNotNil(run(s, [.hotkeyPressed(targetBundleID: "plain", activeInputSource: "x")]).0.dictation)
@@ -121,7 +125,7 @@ final class RulesTests: XCTestCase {
         let (n, fx) = run(s, [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")])
         XCTAssertEqual(fx, [.finalRecognitionRequested])
         let (e, fx2) = run(n, [.finalTextRecognized(rest: "")])
-        XCTAssertEqual(fx2, [.textCommittedIntoField(""), .inputSourceRestored("de"), .returnPressed])
+        XCTAssertEqual(fx2, [.textCommittedIntoField(""), .inputSourceRestored("de"), .keyPressed(.return)])
         XCTAssertNil(e.dictation)
     }
 
@@ -176,9 +180,12 @@ final class RulesTests: XCTestCase {
         s = run(s, [.addProfile(bundleID: "me", name: "Diva"), .addProfile(bundleID: "a", name: "A"),
                     .addProfile(bundleID: "a", name: "A2")]).0
         XCTAssertEqual(s.profiles.map(\.bundleID), ["a"])
-        s = run(s, [.changeProfile(bundleID: "a", returnBeforeStart: true, returnAfterCommit: false,
+        XCTAssertEqual([s.profiles[0].keyBeforeStart, s.profiles[0].keyAfterCommit], [.none, .none])
+        s = run(s, [.changeProfile(bundleID: "a", keyBeforeStart: .escape, keyAfterCommit: .f17,
                                   reactivateAfterSwitch: .whenNoField, language: "de")]).0
         XCTAssertEqual(s.profiles[0].language, "de")
+        XCTAssertEqual(s.profiles[0].keyBeforeStart, .escape)
+        XCTAssertEqual(s.profiles[0].keyAfterCommit, .f17)
         XCTAssertEqual(s.profiles[0].reactivateAfterSwitch, .whenNoField)
         XCTAssertTrue(run(s, [.removeProfile(bundleID: "a")]).0.profiles.isEmpty)
     }

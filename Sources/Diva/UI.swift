@@ -67,7 +67,7 @@ struct SettingsView: View {
             row("Mikrofon", s.microphone == .granted ? "freigegeben" : "nicht freigegeben") {
                 if s.microphone != .granted { Button("Freigeben") { controller.send(.requestMicrophone) } }
             }
-            row("Bedienungshilfen", (s.accessibility ? "freigegeben" : "nicht freigegeben") + " (nur für die Return-Tasten nötig)") {
+            row("Bedienungshilfen", (s.accessibility ? "freigegeben" : "nicht freigegeben") + " (nur für Tasten vorher und nachher nötig)") {
                 if !s.accessibility { Button("Systemeinstellungen öffnen") { controller.send(.openAccessibilitySettings) } }
             }
             row("Eingabequelle", s.inputSourceReady ? "bereit"
@@ -82,8 +82,8 @@ struct SettingsView: View {
             List(s.profiles, id: \.bundleID, selection: $selected) { p in
                 HStack {
                     Text(p.name).frame(width: 160, alignment: .leading)
-                    Toggle("Return vorher", isOn: bind(p, \.returnBeforeStart))
-                    Toggle("Return nachher", isOn: bind(p, \.returnAfterCommit))
+                    keyMenu("Taste vorher", bind(p, \.keyBeforeStart))
+                    keyMenu("Taste nachher", bind(p, \.keyAfterCommit))
                     Picker("Fensterwechsel", selection: reactivation(p)) {
                         Text("nie").tag(Reactivation.never)
                         Text("wenn kein Feld").tag(Reactivation.whenNoField)
@@ -133,30 +133,48 @@ struct SettingsView: View {
         }
     }
 
-    private func bind(_ p: Profile, _ key: WritableKeyPath<Profile, Bool>) -> Binding<Bool> {
+    private func keyMenu(_ title: String, _ selection: Binding<ProfileKey>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(ProfileKey.allCases, id: \.self) { Text($0.label).tag($0) }
+        }.frame(width: 190)
+    }
+
+    private func bind(_ p: Profile, _ key: WritableKeyPath<Profile, ProfileKey>) -> Binding<ProfileKey> {
         Binding(get: { p[keyPath: key] }, set: { value in
             var q = p; q[keyPath: key] = value
-            controller.send(.changeProfile(bundleID: p.bundleID, returnBeforeStart: q.returnBeforeStart,
-                                           returnAfterCommit: q.returnAfterCommit,
+            controller.send(.changeProfile(bundleID: p.bundleID, keyBeforeStart: q.keyBeforeStart,
+                                           keyAfterCommit: q.keyAfterCommit,
                                            reactivateAfterSwitch: q.reactivateAfterSwitch, language: q.language))
         })
     }
 
     private func reactivation(_ p: Profile) -> Binding<Reactivation> {
         Binding(get: { p.reactivateAfterSwitch }, set: { value in
-            controller.send(.changeProfile(bundleID: p.bundleID, returnBeforeStart: p.returnBeforeStart,
-                                           returnAfterCommit: p.returnAfterCommit,
+            controller.send(.changeProfile(bundleID: p.bundleID, keyBeforeStart: p.keyBeforeStart,
+                                           keyAfterCommit: p.keyAfterCommit,
                                            reactivateAfterSwitch: value, language: p.language))
         })
     }
 
     private func language(_ p: Profile) -> Binding<String> {
         Binding(get: { p.language ?? "" }, set: { value in
-            controller.send(.changeProfile(bundleID: p.bundleID, returnBeforeStart: p.returnBeforeStart,
-                                           returnAfterCommit: p.returnAfterCommit,
+            controller.send(.changeProfile(bundleID: p.bundleID, keyBeforeStart: p.keyBeforeStart,
+                                           keyAfterCommit: p.keyAfterCommit,
                                            reactivateAfterSwitch: p.reactivateAfterSwitch,
                                            language: value.isEmpty ? nil : value))
         })
+    }
+}
+
+extension ProfileKey {
+    /// As the Settings menus show it.
+    var label: String {
+        switch self {
+        case .none: "keine"
+        case .return: "Return"
+        case .escape: "Esc"
+        default: rawValue.uppercased()
+        }
     }
 }
 

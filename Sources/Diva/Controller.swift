@@ -155,7 +155,7 @@ final class Controller: ObservableObject {
         log("⇧F12 in \(front?.bundleIdentifier ?? "?") (pid \(front?.processIdentifier ?? 0)), source \(InputSource.current()), dictation \(state.dictation.map { "\($0.status)" } ?? "none"), keys held \(Keys.heldModifiers())")
         recheck()
         let profile = state.profile(for: front?.bundleIdentifier)
-        log("profile: \(profile.map { "\($0.name), Return before \($0.returnBeforeStart), Return after \($0.returnAfterCommit), reactivate \($0.reactivateAfterSwitch.rawValue), language \($0.language ?? "auto")" } ?? "none"); model \(state.model), microphone \(state.microphone), input source ready \(state.inputSourceReady), Accessibility \(state.accessibility)")
+        log("profile: \(profile.map { "\($0.name), key before \($0.keyBeforeStart.rawValue), key after \($0.keyAfterCommit.rawValue), reactivate \($0.reactivateAfterSwitch.rawValue), language \($0.language ?? "auto")" } ?? "none"); model \(state.model), microphone \(state.microphone), input source ready \(state.inputSourceReady), Accessibility \(state.accessibility)")
         send(.hotkeyPressed(targetBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
                             activeInputSource: InputSource.current()))
     }
@@ -170,9 +170,9 @@ final class Controller: ObservableObject {
         case .microphoneRequested:
             send(.microphoneChecked(await Permissions.requestMicrophone()))
         case let .systemSettingsOpened(pane): Permissions.open(pane)
-        case .returnPressed:
-            log("pressing Return in \(frontmost) \(sinceHotkey), keys held \(Keys.heldModifiers())")
-            Keys.pressReturn()
+        case let .keyPressed(key):
+            log("pressing \(key.label) in \(frontmost) \(sinceHotkey), keys held \(Keys.heldModifiers())")
+            Keys.press(key)
         case let .fieldCheckRequested(after):
             // Comes after the switch and any reactivation.
             Task {

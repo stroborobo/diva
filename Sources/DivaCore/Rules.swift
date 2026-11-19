@@ -27,28 +27,34 @@ public enum Reactivation: String, Codable, CaseIterable, Equatable, Sendable {
     case always
 }
 
+/// The key a profile presses before start or after commit. F13–F20 are on
+/// no keyboard here, so an app can bind them freely.
+public enum ProfileKey: String, Codable, CaseIterable, Sendable {
+    case none, `return`, escape, f13, f14, f15, f16, f17, f18, f19, f20
+}
+
 public struct Profile: Codable, Equatable, Sendable {
     public var bundleID: String
     public var name: String
-    public var returnBeforeStart: Bool
-    public var returnAfterCommit: Bool
+    public var keyBeforeStart: ProfileKey
+    public var keyAfterCommit: ProfileKey
     public var language: String?
     /// After the switch to Diva, Diva activates itself and then this app
     /// again: an app that attaches the input method only when it becomes
     /// active (WoW) then attaches it.
     public var reactivateAfterSwitch: Reactivation
 
-    public init(bundleID: String, name: String, returnBeforeStart: Bool = false,
-                returnAfterCommit: Bool = false, language: String? = nil, reactivateAfterSwitch: Reactivation = .never) {
+    public init(bundleID: String, name: String, keyBeforeStart: ProfileKey = .none,
+                keyAfterCommit: ProfileKey = .none, language: String? = nil, reactivateAfterSwitch: Reactivation = .never) {
         self.bundleID = bundleID
         self.name = name
-        self.returnBeforeStart = returnBeforeStart
-        self.returnAfterCommit = returnAfterCommit
+        self.keyBeforeStart = keyBeforeStart
+        self.keyAfterCommit = keyAfterCommit
         self.language = language
         self.reactivateAfterSwitch = reactivateAfterSwitch
     }
 
-    var pressesReturn: Bool { returnBeforeStart || returnAfterCommit }
+    var pressesKeys: Bool { keyBeforeStart != .none || keyAfterCommit != .none }
 }
 
 public struct Dictation: Equatable, Sendable {
@@ -96,7 +102,7 @@ public enum Event: Equatable, Sendable {
     case finalTextRecognized(rest: String)
     case focusLeft
     case addProfile(bundleID: String, name: String)
-    case changeProfile(bundleID: String, returnBeforeStart: Bool, returnAfterCommit: Bool,
+    case changeProfile(bundleID: String, keyBeforeStart: ProfileKey, keyAfterCommit: ProfileKey,
                        reactivateAfterSwitch: Reactivation, language: String?)
     case removeProfile(bundleID: String)
     case quit
@@ -107,7 +113,7 @@ public enum Effect: Equatable, Sendable {
     case settingsShown
     case microphoneRequested
     case systemSettingsOpened(SettingsPane)
-    case returnPressed
+    case keyPressed(ProfileKey)
     case fieldCheckRequested(after: Duration)
     case inputSourceSwitchedToDiva
     case appReactivationRequested(bundleID: String, Reactivation)
@@ -141,7 +147,7 @@ extension AppState {
         if model != .ready { return .modelNotReady }
         if microphone != .granted { return .noMicrophone }
         if !inputSourceReady { return .noInputSource }
-        if (profile?.pressesReturn ?? false) && !accessibility { return .noAccessibility }
+        if (profile?.pressesKeys ?? false) && !accessibility { return .noAccessibility }
         return nil
     }
 }
@@ -211,7 +217,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         s.dictation = Dictation(targetBundleID: target, language: profile?.language,
                                 status: .starting, previousInputSource: active,
                                 committed: "", marked: "")
-        if profile?.returnBeforeStart == true { fx.append(.returnPressed) }
+        if let key = profile?.keyBeforeStart, key != .none { fx.append(.keyPressed(key)) }
         fx.append(.inputSourceSwitchedToDiva)
         if let profile, profile.reactivateAfterSwitch != .never {
             fx.append(.appReactivationRequested(bundleID: profile.bundleID, profile.reactivateAfterSwitch))
@@ -252,7 +258,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
     case let .finalTextRecognized(rest):
         guard let d = s.dictation, d.status == .committing else { break }
         fx += [.textCommittedIntoField(rest), .inputSourceRestored(d.previousInputSource)]
-        if s.profile(for: d.targetBundleID)?.returnAfterCommit == true { fx.append(.returnPressed) }
+        if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
         s.dictation = nil
         if s.quitting { fx.append(.quit) }
 
@@ -271,8 +277,8 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
 
     case let .changeProfile(bundleID, before, after, reactivate, language):
         if let i = s.profiles.firstIndex(where: { $0.bundleID == bundleID }) {
-            s.profiles[i].returnBeforeStart = before
-            s.profiles[i].returnAfterCommit = after
+            s.profiles[i].keyBeforeStart = before
+            s.profiles[i].keyAfterCommit = after
             s.profiles[i].reactivateAfterSwitch = reactivate
             s.profiles[i].language = language
         }

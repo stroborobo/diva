@@ -3,9 +3,42 @@ import XCTest
 
 final class ProfileFileTests: XCTestCase {
     func testRoundTrip() throws {
-        let p = [Profile(bundleID: "a", name: "A", returnBeforeStart: true, returnAfterCommit: false, language: "de"),
+        let p = [Profile(bundleID: "a", name: "A", keyBeforeStart: .return, keyAfterCommit: .none, language: "de"),
                  Profile(bundleID: "b", name: "B")]
+            + ProfileKey.allCases.map { Profile(bundleID: $0.rawValue, name: "K", keyBeforeStart: $0, keyAfterCommit: $0) }
         XCTAssertEqual(try ProfileFile.decode(ProfileFile.encode(p)), p)
+    }
+    func testKeysAreWrittenByName() throws {
+        let p = [Profile(bundleID: "a", name: "A", keyBeforeStart: .f13, keyAfterCommit: .escape)]
+        let item = try XCTUnwrap((try JSONSerialization.jsonObject(with: ProfileFile.encode(p)) as? [String: [[String: Any]]])?["profiles"]?.first)
+        XCTAssertEqual(item["key_before_start"] as? String, "f13")
+        XCTAssertEqual(item["key_after_commit"] as? String, "escape")
+        XCTAssertNil(item["return_before_start"])
+        XCTAssertNil(item["return_after_commit"])
+    }
+    func testTheEarlierReturnBooleansAreMigrated() throws {
+        // The shape of a Wow profile written before keys existed.
+        let wow = #"{"profiles":[{"bundle_id":"w","name":"Wow","return_before_start":true,"return_after_commit":true,"language":null,"reactivate_after_switch":"when_no_field"}]}"#
+        let w = try XCTUnwrap(ProfileFile.decode(Data(wow.utf8)).first)
+        XCTAssertEqual([w.keyBeforeStart, w.keyAfterCommit], [.return, .return])
+        XCTAssertEqual(w.reactivateAfterSwitch, .whenNoField)
+        let off = #"{"profiles":[{"bundle_id":"a","name":"A","return_before_start":false,"return_after_commit":true,"language":null}]}"#
+        let a = try XCTUnwrap(ProfileFile.decode(Data(off.utf8)).first)
+        XCTAssertEqual([a.keyBeforeStart, a.keyAfterCommit], [.none, .return])
+        let neither = #"{"profiles":[{"bundle_id":"a","name":"A"}]}"#
+        let n = try XCTUnwrap(ProfileFile.decode(Data(neither.utf8)).first)
+        XCTAssertEqual([n.keyBeforeStart, n.keyAfterCommit], [.none, .none])
+    }
+    func testInvalidKeysAreErrors() {
+        let entry = { (fields: String) in Data(#"{"profiles":[{"bundle_id":"a","name":"A",\#(fields)}]}"#.utf8) }
+        XCTAssertThrowsError(try ProfileFile.decode(entry(#""key_before_start":"f21""#))) {
+            XCTAssertTrue("\($0)".contains("`key_before_start` must be"))
+        }
+        XCTAssertThrowsError(try ProfileFile.decode(entry(#""key_after_commit":true"#)))
+        XCTAssertThrowsError(try ProfileFile.decode(entry(#""return_after_commit":"return""#)))
+        XCTAssertThrowsError(try ProfileFile.decode(entry(#""key_before_start":"none","return_before_start":false"#))) {
+            XCTAssertTrue("\($0)".contains("keep only `key_before_start`"))
+        }
     }
     func testReactivateAfterSwitchIsOptionalAndRoundTrips() throws {
         let old = #"{"profiles":[{"bundle_id":"a","name":"A","return_before_start":false,"return_after_commit":false,"language":null}]}"#
@@ -30,6 +63,7 @@ final class ProfileFileTests: XCTestCase {
     func testUnknownTopKeyAndMissingField() {
         XCTAssertThrowsError(try ProfileFile.decode(Data(#"{"profiles":[],"x":1}"#.utf8)))
         XCTAssertThrowsError(try ProfileFile.decode(Data(#"{"profiles":[{"bundle_id":"a"}]}"#.utf8)))
+        XCTAssertThrowsError(try ProfileFile.decode(Data(#"{"profiles":[{"name":"A"}]}"#.utf8)))
     }
     func testDuplicateBundleID() {
         let one = #"{"bundle_id":"a","name":"A","return_before_start":false,"return_after_commit":false}"#

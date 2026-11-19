@@ -9,7 +9,35 @@ public struct ProfileFileError: Error, Equatable, CustomStringConvertible {
 public enum ProfileFile {
     private static let top: Set<String> = ["profiles"]
     private static let entry: Set<String> =
-        ["bundle_id", "name", "return_before_start", "return_after_commit", "language", "reactivate_after_switch"]
+        ["bundle_id", "name", "key_before_start", "key_after_commit", "language", "reactivate_after_switch",
+         "return_before_start", "return_after_commit"]
+
+    private static func isBool(_ value: Any?) -> Bool {
+        guard let n = value as? NSNumber else { return false }
+        return CFGetTypeID(n) == CFBooleanGetTypeID()
+    }
+
+    /// A profile key, in today's form (`key`, a ProfileKey name) or the
+    /// earlier Boolean one (`legacy`: true is Return). Missing reads as none.
+    private static func key(_ item: [String: Any], _ key: String, legacy: String, at i: Int) throws -> ProfileKey {
+        let allowed = ProfileKey.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+        switch (item[key], item[legacy]) {
+        case (nil, nil): return .none
+        case let (s as String, nil):
+            guard let k = ProfileKey(rawValue: s) else {
+                throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `\(key)` must be \(allowed)")
+            }
+            return k
+        case let (nil, b as NSNumber) where isBool(b): return b.boolValue ? .return : .none
+        case (nil, _):
+            throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `\(legacy)` must be true or false")
+        case (_, nil):
+            throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `\(key)` must be \(allowed)")
+        default:
+            throw ProfileFileError(
+                description: "profiles.json: profiles[\(i)]: both `\(key)` and its earlier form `\(legacy)`; keep only `\(key)`")
+        }
+    }
 
     private static func nearest(_ key: String, in known: Set<String>) -> String {
         guard let guess = known.min(by: { distance($0, key) < distance($1, key) }),
@@ -47,11 +75,11 @@ public enum ProfileFile {
                 throw ProfileFileError(
                     description: "profiles.json: profiles[\(i)]: unknown key `\(key)`\(nearest(key, in: entry))")
             }
-            guard let id = item["bundle_id"] as? String, let name = item["name"] as? String,
-                  let before = item["return_before_start"] as? Bool,
-                  let after = item["return_after_commit"] as? Bool else {
+            guard let id = item["bundle_id"] as? String, let name = item["name"] as? String else {
                 throw ProfileFileError(description: "profiles.json: profiles[\(i)]: missing or mistyped field")
             }
+            let before = try key(item, "key_before_start", legacy: "return_before_start", at: i)
+            let after = try key(item, "key_after_commit", legacy: "return_after_commit", at: i)
             let language: String?
             switch item["language"] {
             case nil, is NSNull: language = nil
@@ -75,15 +103,15 @@ public enum ProfileFile {
             guard seen.insert(id).inserted else {
                 throw ProfileFileError(description: "profiles.json: profiles[\(i)]: duplicate bundle_id `\(id)`")
             }
-            return Profile(bundleID: id, name: name, returnBeforeStart: before,
-                           returnAfterCommit: after, language: language, reactivateAfterSwitch: reactivate)
+            return Profile(bundleID: id, name: name, keyBeforeStart: before,
+                           keyAfterCommit: after, language: language, reactivateAfterSwitch: reactivate)
         }
     }
 
     public static func encode(_ profiles: [Profile]) throws -> Data {
         let items: [[String: Any]] = profiles.map {
-            ["bundle_id": $0.bundleID, "name": $0.name, "return_before_start": $0.returnBeforeStart,
-             "return_after_commit": $0.returnAfterCommit, "language": $0.language as Any? ?? NSNull(),
+            ["bundle_id": $0.bundleID, "name": $0.name, "key_before_start": $0.keyBeforeStart.rawValue,
+             "key_after_commit": $0.keyAfterCommit.rawValue, "language": $0.language as Any? ?? NSNull(),
              "reactivate_after_switch": $0.reactivateAfterSwitch.rawValue]
         }
         return try JSONSerialization.data(withJSONObject: ["profiles": items],

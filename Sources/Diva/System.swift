@@ -36,15 +36,36 @@ final class Hotkey {
 // MARK: keys and permissions
 
 enum Keys {
-    /// Needs Accessibility; the rules check that before. The flags are
-    /// cleared: a source with the HID state copies the modifiers still held,
-    /// and Telekin's ⇧ of ⇧F12 may still be down, which would send ⇧Return.
-    static func pressReturn() {
+    /// Needs Accessibility; the rules check that before. The flags are set
+    /// to what the key carries by itself: a source with the HID state copies
+    /// the modifiers still held, and Telekin's ⇧ of ⇧F12 may still be down,
+    /// which would send ⇧Return. F-keys carry the function flag, as from a
+    /// real keyboard.
+    static func press(_ key: ProfileKey) {
+        guard let (code, flags) = virtualKey(key) else { return }
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
-                                virtualKey: CGKeyCode(kVK_Return), keyDown: down)
-            event?.flags = []
+                                virtualKey: code, keyDown: down)
+            event?.flags = flags
             event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// Key codes from HIToolbox (Events.h).
+    static func virtualKey(_ key: ProfileKey) -> (CGKeyCode, CGEventFlags)? {
+        let fKey = CGEventFlags.maskSecondaryFn
+        switch key {
+        case .none: return nil
+        case .return: return (CGKeyCode(kVK_Return), [])
+        case .escape: return (CGKeyCode(kVK_Escape), [])
+        case .f13: return (CGKeyCode(kVK_F13), fKey)
+        case .f14: return (CGKeyCode(kVK_F14), fKey)
+        case .f15: return (CGKeyCode(kVK_F15), fKey)
+        case .f16: return (CGKeyCode(kVK_F16), fKey)
+        case .f17: return (CGKeyCode(kVK_F17), fKey)
+        case .f18: return (CGKeyCode(kVK_F18), fKey)
+        case .f19: return (CGKeyCode(kVK_F19), fKey)
+        case .f20: return (CGKeyCode(kVK_F20), fKey)
         }
     }
 
