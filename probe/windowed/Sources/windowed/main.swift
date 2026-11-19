@@ -67,9 +67,12 @@ func trimmed(_ s: [Float]) -> [Float] {
 
 func main() async throws {
     let args = CommandLine.arguments
-    guard args.count >= 3 else { print("usage: windowed <audio> <script.txt> [--quiet]"); exit(2) }
+    guard args.count >= 2 else { print("usage: windowed <audio> [<script.txt>] [--quiet] [--no-pad]"); exit(2) }
     let quiet = args.contains("--quiet")
-    let script = try String(contentsOfFile: args[2], encoding: .utf8)
+    // Without a script it replays a recording: prints the result next to the
+    // text the app committed then (the .txt beside a Diva recording).
+    let scriptPath = args.count >= 3 && !args[2].hasPrefix("--") ? args[2] : nil
+    let script = try scriptPath.map { try String(contentsOfFile: $0, encoding: .utf8) }
 
     let models = try await AsrModels.downloadAndLoad(version: .v3)
     let asr = AsrManager()
@@ -84,7 +87,8 @@ func main() async throws {
     let file = try AVAudioFile(forReading: URL(fileURLWithPath: args[1]))
     let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
     try file.read(into: buf)
-    let audio = trimmed(try AudioConverter().resampleBuffer(buf))
+    let raw = try AudioConverter().resampleBuffer(buf)
+    let audio = script == nil ? raw : trimmed(raw)
 
     var windowing = Windowing()
     var justCut = false
@@ -125,6 +129,16 @@ func main() async throws {
     let final = t.confirmed + t.marked
     print("final (\(windowing.windows) windows, \(String(format: "%.1f", Double(audio.count) / 16_000)) s):\n\(final)")
 
+    guard let script else {
+        let recorded = URL(fileURLWithPath: args[1]).deletingPathExtension().appendingPathExtension("txt")
+        if let txt = try? String(contentsOf: recorded, encoding: .utf8),
+           let line = txt.split(separator: "\n").last(where: { $0.hasPrefix("final committed: ") }) {
+            print("recorded \(line)")
+        }
+        let doubles = doubled(words(final))
+        print(doubles.isEmpty ? "no doubled words" : "doubled words (check by ear): \(doubles.joined(separator: ", "))")
+        exit(0)
+    }
     var failures: [String] = []
     let extra = doubled(words(final)).filter { !doubled(words(script)).map { $0.lowercased() }.contains($0.lowercased()) }
     if !extra.isEmpty { failures.append("doubled words: \(extra.joined(separator: ", "))") }

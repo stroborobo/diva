@@ -15,7 +15,7 @@ public enum Wire {
         case end = 2        // dictation over: forget the field
         case mark = 3       // replace the marked text
         case commit = 4     // replace the marked text with final text
-        case hasField = 5   // reply "1" when a text field is attached
+        case hasField = 5   // reply the bundle id of the attached field's app, "" for none
         case ping = 6       // reply "pong"; also reports the bundle's version
     }
 

@@ -22,6 +22,11 @@ final class Controller: ObservableObject {
     private var pendingFieldCheck: Duration?
     /// When the last ⇧F12 arrived; the log counts each step from it.
     private var hotkeyAt = ContinuousClock.now
+    /// Text committed into the field during this dictation, and when it began:
+    /// for the recording.
+    private var committedSoFar = ""
+    private var dictationStart = Date()
+    private var dictationLanguage: String?
 
     init() {
         var profiles: [Profile] = []
@@ -140,6 +145,9 @@ final class Controller: ObservableObject {
                 }
             }
         case let .listeningStarted(language):
+            committedSoFar = ""
+            dictationStart = Date()
+            dictationLanguage = language
             do {
                 try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
                     Task { @MainActor in
@@ -154,7 +162,9 @@ final class Controller: ObservableObject {
             }
         case .warningTonePlayed: (NSSound(named: "Basso") ?? NSSound(named: "Funk"))?.play()
         case .dictationRefused: break
-        case let .textCommittedIntoField(text): await ime.send(.commit, text)
+        case let .textCommittedIntoField(text):
+            committedSoFar += text
+            await ime.send(.commit, text)
         case let .markedTextShown(text): await ime.send(.mark, text)
         case .finalRecognitionRequested:
             let committed = state.dictation?.committed ?? ""
@@ -165,12 +175,16 @@ final class Controller: ObservableObject {
                 let rest = all.hasPrefix(committed) ? String(all.dropFirst(committed.count)) : ""
                 log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, final decode \(summary.finalDecoded ? "ok" : "failed or too short"), final rest \(rest.count) characters (\(rest.split(separator: " ").count) words)\(all.hasPrefix(committed) ? "" : ", final text does not extend the committed text"))")
                 send(.finalTextRecognized(rest: rest))
+                keepRecording(summary, committed: committedSoFar + rest)
             }
         case let .inputSourceRestored(id):
             log("restoring source \(id) \(sinceHotkey)")
             await ime.send(.end)
             InputSource.select(id)
-        case .recognitionDiscarded: await recognizer.cancel()
+        case .recognitionDiscarded:
+            let summary = await recognizer.cancel()
+            log("dictation ended by focus change: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio")
+            keepRecording(summary, committed: committedSoFar)
         case .quit:
             hotkey.unregister()
             await recognizer.unload()
@@ -184,17 +198,39 @@ final class Controller: ObservableObject {
     private func checkField() async -> Bool {
         let polls = 10
         let start = ContinuousClock.now
+        let target = state.dictation?.targetBundleID
         var replies: [String?] = []
         defer {
-            log("polls from \(ms(start - hotkeyAt)) ms to \(ms(ContinuousClock.now - hotkeyAt)) ms after ⇧F12: \(DivaLog.polls(replies)) (1 field, 0 none, - input method unanswered)")
+            log("polls from \(ms(start - hotkeyAt)) ms to \(ms(ContinuousClock.now - hotkeyAt)) ms after ⇧F12: \(DivaLog.polls(replies, target: target)) (1 field of \(target ?? "?"), x another app's field, 0 none, - input method unanswered)")
         }
         for _ in 0..<polls {
             let reply = await ime.send(.hasField)
             replies.append(reply)
-            if reply == "1" { return true }
+            if let reply, reply == target { return true }
             try? await Task.sleep(for: fieldAttachTimeout / polls)
         }
         return false
+    }
+
+    /// Writes the dictation's audio and results to Recordings/ (test phase;
+    /// off with `defaults write de.stroborobo.Diva keepRecordings -bool false`).
+    private func keepRecording(_ summary: Recognizer.Summary, committed: String) {
+        guard UserDefaults.standard.object(forKey: Recording.defaultsKey) as? Bool ?? true, !summary.audio.isEmpty else { return }
+        let start = dictationStart, language = dictationLanguage
+        Task.detached {
+            let dir = Recording.folder
+            let stem = Recording.stem(start)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try Recording.wav(summary.audio).write(to: dir.appendingPathComponent(stem + ".wav"), options: .atomic)
+                try Recording.transcript(start: start, audioSeconds: summary.audioSeconds, windows: summary.windows,
+                                         language: language, results: summary.results, committed: committed)
+                    .write(to: dir.appendingPathComponent(stem + ".txt"), atomically: true, encoding: .utf8)
+                DivaLog.write("app", "recording kept: \(stem).wav")
+            } catch {
+                DivaLog.write("app", "recording not written: \(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: settings actions

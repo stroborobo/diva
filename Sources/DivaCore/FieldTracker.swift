@@ -1,0 +1,58 @@
+// Which client (text field) the input method may write to, and whether a
+// lost focus is real. Pure: the input method feeds it IMK's calls with times.
+//
+// Some apps (World of Warcraft) activate their text input client only for a
+// moment: an activate and a deactivate of the same client within a few
+// milliseconds, on app activation and while text arrives; their client still
+// takes text afterwards. Such a pair is not a focus change. A real one is a
+// deactivate (or commitComposition) with no activate of that client close to it.
+public struct FieldTracker: Equatable, Sendable {
+    /// An activate of the same client this close to a deactivate makes it a toggle.
+    public static let toggleWindow = 0.15
+
+    /// The client this dictation writes to: the one attached at begin, else
+    /// the first one attached after it. Another field getting the focus later
+    /// does not change it, so the text so far is committed where it was shown.
+    public private(set) var target: Int?
+    private var attachedNow: Int?
+    private var begun = false
+    private var apps: [Int: String] = [:]
+    private var lastActivate: [Int: Double] = [:]
+
+    public init() {}
+
+    public mutating func activate(_ client: Int, app: String, at time: Double) {
+        attachedNow = client
+        apps[client] = app
+        lastActivate[client] = time
+        if begun, target == nil { target = client }
+    }
+
+    public mutating func deactivate(_ client: Int) {
+        if attachedNow == client { attachedNow = nil }
+    }
+
+    /// A dictation starts: only a client attached now or from here on counts.
+    public mutating func begin() {
+        begun = true
+        target = attachedNow
+    }
+
+    public mutating func end() {
+        begun = false
+        target = nil
+    }
+
+    /// The app of the field this dictation writes to, nil when none: the
+    /// answer to has_text_field. A client attached before the dictation and
+    /// detached since does not count.
+    public var fieldApp: String? { target.flatMap { apps[$0] } }
+
+    /// Asked `toggleWindow` after `client` lost the focus at `time`: whether
+    /// the field this dictation writes to really lost it.
+    public func isFocusLoss(_ client: Int, at time: Double) -> Bool {
+        guard begun, client == target else { return false }
+        if let activated = lastActivate[client], abs(activated - time) <= Self.toggleWindow { return false }
+        return true
+    }
+}

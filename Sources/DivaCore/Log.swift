@@ -26,14 +26,16 @@ public enum DivaLog {
         try? FileManager.default.moveItem(at: url, to: old)
     }
 
-    /// The field check's polls in one word: "1" field attached, "0" no field,
-    /// "-" the input method did not answer. "000001" reads at a glance.
-    public static func polls(_ replies: [String?]) -> String {
+    /// The field check's polls in one word: "1" the target app's field is
+    /// attached, "x" another app's, "0" none, "-" the input method did not
+    /// answer. "000001" reads at a glance.
+    public static func polls(_ replies: [String?], target: String?) -> String {
         String(replies.map { reply -> Character in
             switch reply {
-            case "1": "1"
             case nil: "-"
-            default: "0"
+            case "": "0"
+            case target: "1"
+            default: "x"
             }
         })
     }

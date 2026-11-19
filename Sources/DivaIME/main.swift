@@ -6,13 +6,16 @@ import InputMethodKit
 
 let notFound = NSRange(location: NSNotFound, length: NSNotFound)
 
-/// IMK creates one controller per client; the IME writes through the one that
-/// was activated last. The marked text of a field that lost the focus is
-/// committed into that field's client, not into the field focused now.
+/// IMK creates one controller per client. Which one text goes to, and
+/// whether a lost focus is real, is decided by DivaCore.FieldTracker.
 final class Session {
-    nonisolated(unsafe) static var controller: DivaIMEController?
+    nonisolated(unsafe) static var tracker = FieldTracker()
+    nonisolated(unsafe) static var controllers: [Int: DivaIMEController] = [:]
     nonisolated(unsafe) static var dictating = false
+    static var target: DivaIMEController? { tracker.target.flatMap { controllers[$0] } }
 }
+
+func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
 func log(_ message: String) { DivaLog.write("ime", message) }
 
@@ -27,9 +30,12 @@ func sendToApp(_ id: Wire.ToApp) {
 
 @objc(DivaIMEController)
 final class DivaIMEController: IMKInputController {
+    private var id: Int { ObjectIdentifier(self).hashValue }
+
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
-        Session.controller = self
+        Session.controllers[id] = self
+        Session.tracker.activate(id, app: clientID(sender), at: now())
         log("attached to a field in \(clientID(sender))")
     }
 
@@ -44,18 +50,32 @@ final class DivaIMEController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         super.deactivateServer(sender)
+        Session.tracker.deactivate(id)
         log("detached from \(clientID(sender))")
-        focusLost()
+        focusMayBeLost()
     }
 
     /// The client commits when it loses the field; the app decides what is
     /// committed, so only report it.
-    override func commitComposition(_ sender: Any!) { focusLost() }
+    override func commitComposition(_ sender: Any!) {
+        log("asked to commit by \(clientID(sender))")
+        focusMayBeLost()
+    }
 
-    private func focusLost() {
-        guard Session.dictating, Session.controller === self else { return }
-        log("field lost during dictation")
-        sendToApp(.focusLost)
+    /// Decided a moment later: an activate of this client right before or
+    /// after makes it a toggle (World of Warcraft does that), not a focus change.
+    private func focusMayBeLost() {
+        guard Session.dictating else { return }
+        let id = self.id, time = now()
+        DispatchQueue.main.asyncAfter(deadline: .now() + FieldTracker.toggleWindow + 0.01) {
+            guard Session.dictating, Session.tracker.target == id else { return }
+            if Session.tracker.isFocusLoss(id, at: time) {
+                log("field lost during dictation")
+                sendToApp(.focusLost)
+            } else {
+                log("activate and deactivate of the same field: not a focus change")
+            }
+        }
     }
 
     func show(_ text: String) {
@@ -64,6 +84,7 @@ final class DivaIMEController: IMKInputController {
     }
 
     func commit(_ text: String) {
+        log("commit, \(text.count) characters")
         if text.isEmpty { show("") } else { client()?.insertText(text, replacementRange: notFound) }
     }
 }
@@ -75,11 +96,15 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
         switch Wire.ToIME(rawValue: msgid) {
         case .begin:
             Session.dictating = true
-            log("begin; field already attached: \(Session.controller != nil)")
-        case .end: Session.dictating = false; Session.controller = nil; log("end")
-        case .mark: Session.controller?.show(text)
-        case .commit: Session.controller?.commit(text)
-        case .hasField: reply = Session.controller == nil ? "0" : "1"
+            Session.tracker.begin()
+            log("begin; field already attached: \(Session.tracker.fieldApp ?? "none")")
+        case .end:
+            Session.dictating = false
+            Session.tracker.end()
+            log("end")
+        case .mark: Session.target?.show(text)
+        case .commit: Session.target?.commit(text)
+        case .hasField: reply = Session.tracker.fieldApp ?? ""
         case .ping: reply = "pong"
         case nil: break
         }

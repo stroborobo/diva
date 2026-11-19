@@ -11,7 +11,7 @@ IDENTITY ?= Apple Development
 # (dot-separated integers, small: macOS reads CFBundleVersion as such)
 BUILD := $(shell date +%y%m%d.%H%M)
 
-.PHONY: build test install uninstall check-input-source check-recognition
+.PHONY: build test install uninstall check-input-source check-recognition replay
 
 test:
 	swift test
@@ -83,3 +83,11 @@ $(WINDOWED): probe/windowed/Sources/windowed/main.swift Sources/DivaCore/Segment
 
 check-recognition: $(WINDOWED) $(SPEECH).aiff
 	$(WINDOWED) $(SPEECH).aiff $(SPEECH).txt --quiet
+
+# Replays a kept recording through the same windowing, headless:
+#   make replay REC="$$HOME/Library/Application Support/Diva/Recordings/2026-11-19 101530.wav"
+# Prints each step, the final text, the text committed when it was recorded,
+# and any doubled words.
+replay: $(WINDOWED)
+	@test -n "$(REC)" || { echo 'usage: make replay REC="<recording>.wav"'; exit 2; }
+	$(WINDOWED) "$(REC)"

@@ -15,6 +15,8 @@ actor Recognizer {
     private var loop: Task<Void, Never>?
     private let buffer = SampleBuffer()
     private var windowing = Windowing()
+    /// Every result of this dictation, for the recording.
+    private var results: [Recording.Result] = []
     private var language: Language?
 
     nonisolated static func modelOnDisk() -> Bool {
@@ -56,6 +58,7 @@ actor Recognizer {
         await cancel()
         self.language = language.flatMap(Language.init(rawValue:))
         windowing = Windowing()
+        results = []
         buffer.reset()
 
         let engine = AVAudioEngine()
@@ -93,7 +96,11 @@ actor Recognizer {
         guard let words = try? await decode(samples) else { return nil }
         let drop = windowing.update(words: words, segmentDuration: Double(samples.count) / 16_000)
         buffer.drop(first: Int(drop * 16_000))
-        return windowing.text
+        let text = windowing.text
+        if results.last.map({ $0.confirmed != text.confirmed || $0.marked != text.marked }) ?? true {
+            results.append(.init(audioSeconds: Double(buffer.total) / 16_000, confirmed: text.confirmed, marked: text.marked))
+        }
+        return text
     }
 
     /// What one dictation took, for the log (no text).
@@ -101,6 +108,14 @@ actor Recognizer {
         var windows: Int
         var audioSeconds: Double
         var finalDecoded: Bool
+        /// The whole dictation's audio (16 kHz) and every result, for the recording.
+        var audio: [Float]
+        var results: [Recording.Result]
+    }
+
+    private func summary(finalDecoded: Bool) -> Summary {
+        Summary(windows: windowing.windows, audioSeconds: Double(buffer.total) / 16_000,
+                finalDecoded: finalDecoded, audio: buffer.everything(), results: results)
     }
 
     /// Stops the microphone and returns everything recognized in this dictation.
@@ -122,8 +137,8 @@ actor Recognizer {
         }
         let decoded = !decodes.isEmpty
         let (c, m) = windowing.text
-        return (c + m, Summary(windows: windowing.windows, audioSeconds: Double(buffer.total) / 16_000,
-                               finalDecoded: decoded))
+        results.append(.init(audioSeconds: Double(buffer.total) / 16_000, confirmed: c, marked: m + " (final)"))
+        return (c + m, summary(finalDecoded: decoded))
     }
 
     /// The recognizer may drop a last word that ends right at the end of the
@@ -131,11 +146,14 @@ actor Recognizer {
     /// slightly different inputs, in case one decode skips a phrase.
     static let trailingSilence = [16_000, 24_000].map { [Float](repeating: 0, count: $0) }
 
-    func cancel() async {
+    /// Stops without a final recognition; returns what was heard, for the recording.
+    @discardableResult
+    func cancel() async -> Summary {
         stopMicrophone()
         loop?.cancel()
         await loop?.value
         loop = nil
+        return summary(finalDecoded: false)
     }
 
     private func stopMicrophone() {
@@ -150,12 +168,15 @@ final class SampleBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
     private var heard = 0
+    private var all: [Float] = []
 
     var count: Int { lock.withLock { samples.count } }
     /// All samples since `reset`, including those already dropped.
     var total: Int { lock.withLock { heard } }
-    func append(_ new: [Float]) { lock.withLock { samples.append(contentsOf: new); heard += new.count } }
+    func append(_ new: [Float]) { lock.withLock { samples.append(contentsOf: new); all.append(contentsOf: new); heard += new.count } }
+    /// All samples since `reset`, for the recording.
+    func everything() -> [Float] { lock.withLock { all } }
     func snapshot() -> [Float] { lock.withLock { samples } }
-    func reset() { lock.withLock { samples.removeAll(); heard = 0 } }
+    func reset() { lock.withLock { samples.removeAll(); all.removeAll(); heard = 0 } }
     func drop(first n: Int) { lock.withLock { samples.removeFirst(min(n, samples.count)) } }
 }
