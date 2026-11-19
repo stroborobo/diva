@@ -76,8 +76,9 @@ public enum Event: Equatable, Sendable {
     /// The one global hotkey; start or stop depends on the state.
     case hotkeyPressed(targetBundleID: String?, activeInputSource: String)
     case fieldChecked(hasTextField: Bool)
-    /// `audioHeard`: seconds of audio since the dictation began.
-    case textRecognized(confirmed: String, volatile: String, audioHeard: Double)
+    /// `speechHeard`: seconds of speech since the dictation began (silence
+    /// and noise don't count).
+    case textRecognized(confirmed: String, volatile: String, speechHeard: Double)
     case finalTextRecognized(rest: String)
     case focusLeft
     case addProfile(bundleID: String, name: String)
@@ -108,8 +109,8 @@ public enum Effect: Equatable, Sendable {
 public let fieldCheckAfter: Duration = .milliseconds(150)
 /// How long Diva waits for its input method to attach to a field.
 public let fieldAttachTimeout: Duration = .milliseconds(300)
-/// Recognitions of less audio are ignored: mostly an unfinished first word.
-public let firstTextAfterAudio = 1.5
+/// Recognitions after less speech are ignored: mostly an unfinished first word.
+public let firstTextAfterSpeech = 1.5
 /// Shown in the field from the start until the first text replaces it.
 public let listeningMark = "…"
 
@@ -212,16 +213,18 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
                    .dictationRefused(.noTextField)]
         }
 
-    case let .textRecognized(confirmed, volatile, audioHeard):
-        guard var d = s.dictation, d.status == .listening, audioHeard >= firstTextAfterAudio else { break }
+    case let .textRecognized(confirmed, volatile, speechHeard):
+        guard var d = s.dictation, d.status == .listening, speechHeard >= firstTextAfterSpeech else { break }
+        // Whenever nothing is marked, the "…" says Diva still listens.
+        let shown = volatile.isEmpty ? listeningMark : volatile
         // Text in the field is never taken back: a confirmed text that does
         // not extend the committed one commits nothing.
         if confirmed.count > d.committed.count, confirmed.hasPrefix(d.committed) {
             fx.append(.textCommittedIntoField(String(confirmed.dropFirst(d.committed.count))))
             d.committed = confirmed
         }
-        d.marked = volatile
-        fx.append(.markedTextShown(volatile))
+        d.marked = shown
+        fx.append(.markedTextShown(shown))
         s.dictation = d
 
     case let .finalTextRecognized(rest):

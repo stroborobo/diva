@@ -151,7 +151,7 @@ final class Controller: ObservableObject {
             do {
                 try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
                     Task { @MainActor in
-                        self?.send(.textRecognized(confirmed: confirmed, volatile: marked, audioHeard: heard))
+                        self?.send(.textRecognized(confirmed: confirmed, volatile: marked, speechHeard: heard))
                     }
                 }
             } catch {

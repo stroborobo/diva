@@ -62,16 +62,23 @@ final class RulesTests: XCTestCase {
     }
 
     func testConfirmedCommitsOnlyNewPartAndMarkedFollows() {
-        var (s, fx) = run(listening(), [.textRecognized(confirmed: "Hello", volatile: " wor", audioHeard: 2)])
+        var (s, fx) = run(listening(), [.textRecognized(confirmed: "Hello", volatile: " wor", speechHeard: 2)])
         XCTAssertEqual(fx, [.textCommittedIntoField("Hello"), .markedTextShown(" wor")])
-        (s, fx) = run(s, [.textRecognized(confirmed: "Hello world", volatile: " x", audioHeard: 3)])
+        (s, fx) = run(s, [.textRecognized(confirmed: "Hello world", volatile: " x", speechHeard: 3)])
         XCTAssertEqual(fx, [.textCommittedIntoField(" world"), .markedTextShown(" x")])
         XCTAssertEqual(s.dictation?.committed, "Hello world")
     }
 
     func testRecognitionsBeforeFirstTextAfterAreIgnored() {
-        let (s, fx) = run(listening(), [.textRecognized(confirmed: "", volatile: "Yeah.", audioHeard: 1.4)])
+        let (s, fx) = run(listening(), [.textRecognized(confirmed: "", volatile: "Yeah.", speechHeard: 1.4)])
         XCTAssertTrue(fx.isEmpty); XCTAssertEqual(s.dictation?.marked, "…")
+    }
+
+    func testPlaceholderShowsAgainWhenEverythingIsCommitted() {
+        let (s, fx) = run(listening(), [.textRecognized(confirmed: "Hello", volatile: "", speechHeard: 9)])
+        XCTAssertEqual(fx, [.textCommittedIntoField("Hello"), .markedTextShown("…")])
+        // never committed: a focus change commits nothing more
+        XCTAssertEqual(run(s, [.focusLeft]).1, [.inputSourceRestored("de"), .recognitionDiscarded])
     }
 
     func testFocusLeftBeforeFirstTextCommitsNothing() {
@@ -91,8 +98,8 @@ final class RulesTests: XCTestCase {
     }
 
     func testNonExtendingConfirmedCommitsNothing() {
-        let s = run(listening(), [.textRecognized(confirmed: "Hello", volatile: "", audioHeard: 2)]).0
-        let (n, fx) = run(s, [.textRecognized(confirmed: "Jelly", volatile: "v", audioHeard: 2)])
+        let s = run(listening(), [.textRecognized(confirmed: "Hello", volatile: "", speechHeard: 2)]).0
+        let (n, fx) = run(s, [.textRecognized(confirmed: "Jelly", volatile: "v", speechHeard: 2)])
         XCTAssertEqual(fx, [.markedTextShown("v")])
         XCTAssertEqual(n.dictation?.committed, "Hello")
     }
@@ -114,7 +121,7 @@ final class RulesTests: XCTestCase {
     }
 
     func testFocusLeftCommitsMarkedRestoresNoReturn() {
-        let s = run(listening([wow]), [.textRecognized(confirmed: "", volatile: "abc", audioHeard: 2)]).0
+        let s = run(listening([wow]), [.textRecognized(confirmed: "", volatile: "abc", speechHeard: 2)]).0
         let (n, fx) = run(s, [.focusLeft])
         XCTAssertEqual(fx, [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .recognitionDiscarded])
         XCTAssertNil(n.dictation)
