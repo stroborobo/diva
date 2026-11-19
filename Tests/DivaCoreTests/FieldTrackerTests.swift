@@ -72,3 +72,59 @@ final class FieldTrackerTests: XCTestCase {
         XCTAssertFalse(t.isFocusLoss(1, at: 5))
     }
 }
+
+/// The IME events of Diva.log, 19 Nov 17:40:35–17:40:48: a dictation in WoW,
+/// then Bo switched to the Claude app. WoW never deactivated its client; the
+/// Claude app's client attaching was the only sign. The checks run as the
+/// input method runs them, `toggleWindow + 0.01` after each event.
+final class FieldTrackerReplayTests: XCTestCase {
+    enum Event { case attach(Int, String), detach(Int), commitAsked(Int) }
+    static let wow = 1, claude = 2
+
+    /// Returns the time of the event that ended the dictation, nil if none.
+    func replay(_ events: [(Double, Event)], begin: Double) -> Double? {
+        var t = FieldTracker()
+        var checks: [(due: Double, at: Double, check: (FieldTracker) -> Bool)] = []
+        var begun = false
+        for (time, event) in events {
+            for c in checks where c.due <= time && c.check(t) { return c.at }
+            checks.removeAll { $0.due <= time }
+            if !begun, time >= begin { t.begin(); begun = true }
+            let due = time + FieldTracker.toggleWindow + 0.01
+            switch event {
+            case let .attach(id, app):
+                t.activate(id, app: app, at: time)
+                if begun, let target = t.target, target != id {
+                    checks.append((due, time, { $0.isTakenOver(by: id, at: time) }))
+                }
+            case let .detach(id):
+                t.deactivate(id)
+                if begun { checks.append((due, time, { $0.target == id && $0.isFocusLoss(id, at: time) })) }
+            case let .commitAsked(id):
+                if begun { checks.append((due, time, { $0.target == id && $0.isFocusLoss(id, at: time) })) }
+            }
+        }
+        return checks.first { $0.check(t) }?.at
+    }
+
+    let log: [(Double, Event)] = [
+        (35.000, .attach(wow, "com.blizzard.worldofwarcraft")), // attached before ⇧F12
+        (35.743, .detach(wow)), (35.744, .attach(wow, "com.blizzard.worldofwarcraft")),
+        (35.746, .commitAsked(wow)), (35.746, .detach(wow)),
+        (35.761, .attach(wow, "com.blizzard.worldofwarcraft")),
+        (37.787, .attach(claude, "com.anthropic.claudefordesktop")),
+        (38.736, .detach(wow)), (38.738, .attach(wow, "com.blizzard.worldofwarcraft")),
+        (38.739, .commitAsked(wow)), (38.740, .detach(wow)),
+        (38.740, .attach(wow, "com.blizzard.worldofwarcraft")),
+        (38.741, .commitAsked(wow)), (38.742, .detach(wow)),
+        (47.244, .detach(claude)), (47.246, .attach(claude, "com.anthropic.claudefordesktop")),
+    ]
+
+    func testTheClaudeAppTakingTheFocusFromWoWEndsTheDictation() {
+        XCTAssertEqual(replay(log, begin: 35.708), 37.787)
+    }
+
+    func testWoWsOwnTogglesAndTheReactivateStepEndNothing() {
+        XCTAssertNil(replay(Array(log.prefix(6)) + [(40.0, .detach(Self.claude))], begin: 35.708))
+    }
+}

@@ -5,7 +5,10 @@
 // moment: an activate and a deactivate of the same client within a few
 // milliseconds, on app activation and while text arrives; their client still
 // takes text afterwards. Such a pair is not a focus change. A real one is a
-// deactivate (or commitComposition) with no activate of that client close to it.
+// deactivate (or commitComposition) with no activate of that client close to
+// it, or another client attaching with no activate of the dictation's client
+// close to it: WoW does not deactivate its client when it goes to the
+// background, so another app's field attaching is the only sign.
 public struct FieldTracker: Equatable, Sendable {
     /// An activate of the same client this close to a deactivate makes it a toggle.
     public static let toggleWindow = 0.15
@@ -54,5 +57,12 @@ public struct FieldTracker: Equatable, Sendable {
         guard begun, client == target else { return false }
         if let activated = lastActivate[client], abs(activated - time) <= Self.toggleWindow { return false }
         return true
+    }
+
+    /// Asked `toggleWindow` after `other` attached at `time`: whether it took
+    /// the focus from the field this dictation writes to.
+    public func isTakenOver(by other: Int, at time: Double) -> Bool {
+        guard begun, let target, other != target else { return false }
+        return isFocusLoss(target, at: time)
     }
 }

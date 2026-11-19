@@ -12,6 +12,8 @@ final class Session {
     nonisolated(unsafe) static var tracker = FieldTracker()
     nonisolated(unsafe) static var controllers: [Int: DivaIMEController] = [:]
     nonisolated(unsafe) static var dictating = false
+    /// A write was refused in this dictation; reported once.
+    nonisolated(unsafe) static var refused = false
     static var target: DivaIMEController? { tracker.target.flatMap { controllers[$0] } }
 }
 
@@ -37,6 +39,7 @@ final class DivaIMEController: IMKInputController {
         Session.controllers[id] = self
         Session.tracker.activate(id, app: clientID(sender), at: now())
         log("attached to a field in \(clientID(sender))")
+        otherFieldMayHaveFocus()
     }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -78,12 +81,41 @@ final class DivaIMEController: IMKInputController {
         }
     }
 
+    /// Another client attached while this dictation writes to a field: it
+    /// took the focus unless the dictation's client attaches again at once.
+    private func otherFieldMayHaveFocus() {
+        guard Session.dictating, let target = Session.tracker.target, target != id else { return }
+        let id = self.id, time = now(), app = Session.tracker.fieldApp ?? "?"
+        DispatchQueue.main.asyncAfter(deadline: .now() + FieldTracker.toggleWindow + 0.01) {
+            guard Session.dictating, Session.tracker.isTakenOver(by: id, at: time) else { return }
+            log("another field took the focus from \(app) during dictation")
+            sendToApp(.focusLost)
+        }
+    }
+
+    /// Text goes only into the dictation's field: when this controller's
+    /// client now reports another app, nothing is written and the dictation
+    /// ends as a focus loss.
+    private func clientIsTheField() -> Bool {
+        let app = (client() as IMKTextInput?)?.bundleIdentifier()
+        guard app == Session.tracker.fieldApp else {
+            guard !Session.refused else { return false }
+            Session.refused = true
+            log("refused to write: the client reports \(app ?? "none"), the dictation's field is in \(Session.tracker.fieldApp ?? "none")")
+            sendToApp(.focusLost)
+            return false
+        }
+        return true
+    }
+
     func show(_ text: String) {
+        guard clientIsTheField() else { return }
         client()?.setMarkedText(text, selectionRange: NSRange(location: text.utf16.count, length: 0),
                                 replacementRange: notFound)
     }
 
     func commit(_ text: String) {
+        guard clientIsTheField() else { return }
         log("commit, \(text.count) characters")
         if text.isEmpty { show("") } else { client()?.insertText(text, replacementRange: notFound) }
     }
@@ -96,6 +128,7 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
         switch Wire.ToIME(rawValue: msgid) {
         case .begin:
             Session.dictating = true
+            Session.refused = false
             Session.tracker.begin()
             log("begin; field already attached: \(Session.tracker.fieldApp ?? "none")")
         case .end:
