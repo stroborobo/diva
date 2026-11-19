@@ -9,7 +9,7 @@ public struct ProfileFileError: Error, Equatable, CustomStringConvertible {
 public enum ProfileFile {
     private static let top: Set<String> = ["profiles"]
     private static let entry: Set<String> =
-        ["bundle_id", "name", "return_before_start", "return_after_commit", "language"]
+        ["bundle_id", "name", "return_before_start", "return_after_commit", "language", "reactivate_after_switch"]
 
     private static func nearest(_ key: String, in known: Set<String>) -> String {
         guard let guess = known.min(by: { distance($0, key) < distance($1, key) }),
@@ -58,18 +58,26 @@ public enum ProfileFile {
             case let s as String: language = s
             default: throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `language` must be text or null")
             }
+            // Optional: profiles written before it existed stay valid.
+            let reactivate: Bool
+            switch item["reactivate_after_switch"] {
+            case nil: reactivate = false
+            case let b as Bool: reactivate = b
+            default: throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `reactivate_after_switch` must be true or false")
+            }
             guard seen.insert(id).inserted else {
                 throw ProfileFileError(description: "profiles.json: profiles[\(i)]: duplicate bundle_id `\(id)`")
             }
             return Profile(bundleID: id, name: name, returnBeforeStart: before,
-                           returnAfterCommit: after, language: language)
+                           returnAfterCommit: after, language: language, reactivateAfterSwitch: reactivate)
         }
     }
 
     public static func encode(_ profiles: [Profile]) throws -> Data {
         let items: [[String: Any]] = profiles.map {
             ["bundle_id": $0.bundleID, "name": $0.name, "return_before_start": $0.returnBeforeStart,
-             "return_after_commit": $0.returnAfterCommit, "language": $0.language as Any? ?? NSNull()]
+             "return_after_commit": $0.returnAfterCommit, "language": $0.language as Any? ?? NSNull(),
+             "reactivate_after_switch": $0.reactivateAfterSwitch]
         }
         return try JSONSerialization.data(withJSONObject: ["profiles": items],
                                           options: [.prettyPrinted, .sortedKeys])

@@ -104,6 +104,37 @@ final class Controller: ObservableObject {
     private var sinceHotkey: String { "+\(ms(ContinuousClock.now - hotkeyAt)) ms" }
     private var frontmost: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?" }
 
+    /// Profile option `reactivate_after_switch`: WoW attaches the input
+    /// method only when it becomes active, not when the source changes. So
+    /// Diva activates itself (it has no window to show) and hands activation
+    /// back. Every step is logged with its time, to see whether the game
+    /// flickers or loses keys.
+    private func reactivateIfProfileAsks() async {
+        guard let id = state.dictation?.targetBundleID, state.profile(for: id)?.reactivateAfterSwitch == true else { return }
+        guard let target = NSWorkspace.shared.frontmostApplication, target.bundleIdentifier == id else {
+            log("reactivate: skipped, \(id) is not frontmost (frontmost \(frontmost))")
+            return
+        }
+        let own = Bundle.main.bundleIdentifier
+        log("reactivate: activating Diva \(sinceHotkey)")
+        NSApp.activate()
+        let diva = await waitForFrontmost(own)
+        log("reactivate: Diva \(diva ? "frontmost" : "not frontmost after 300 ms") \(sinceHotkey); activating \(id)")
+        NSApp.yieldActivation(to: target)
+        let activated = target.activate()
+        let back = await waitForFrontmost(id)
+        log("reactivate: \(id) \(back ? "frontmost again" : "not frontmost after 300 ms") \(sinceHotkey) (activate returned \(activated)), frontmost \(frontmost)")
+    }
+
+    /// Polls every 10 ms, up to 300 ms, until `id` is the frontmost app.
+    private func waitForFrontmost(_ id: String?) async -> Bool {
+        for _ in 0..<30 {
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id
+    }
+
     private func hotkeyPressed() {
         hotkeyAt = ContinuousClock.now
         let front = NSWorkspace.shared.frontmostApplication
@@ -135,6 +166,7 @@ final class Controller: ObservableObject {
             let begun = await ime.send(.begin)
             let status = InputSource.selectDiva()
             log("switched to Diva \(sinceHotkey): begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current()), frontmost \(frontmost)")
+            await reactivateIfProfileAsks()
             if let after = pendingFieldCheck {
                 pendingFieldCheck = nil
                 Task {

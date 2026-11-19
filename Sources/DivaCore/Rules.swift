@@ -24,14 +24,19 @@ public struct Profile: Codable, Equatable, Sendable {
     public var returnBeforeStart: Bool
     public var returnAfterCommit: Bool
     public var language: String?
+    /// After the switch to Diva, Diva activates itself and then this app
+    /// again: an app that attaches the input method only when it becomes
+    /// active (WoW) then attaches it. Not in the spec; only in profiles.json.
+    public var reactivateAfterSwitch: Bool
 
     public init(bundleID: String, name: String, returnBeforeStart: Bool = false,
-                returnAfterCommit: Bool = false, language: String? = nil) {
+                returnAfterCommit: Bool = false, language: String? = nil, reactivateAfterSwitch: Bool = false) {
         self.bundleID = bundleID
         self.name = name
         self.returnBeforeStart = returnBeforeStart
         self.returnAfterCommit = returnAfterCommit
         self.language = language
+        self.reactivateAfterSwitch = reactivateAfterSwitch
     }
 
     var pressesReturn: Bool { returnBeforeStart || returnAfterCommit }

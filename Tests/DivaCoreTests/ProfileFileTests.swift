@@ -7,6 +7,12 @@ final class ProfileFileTests: XCTestCase {
                  Profile(bundleID: "b", name: "B")]
         XCTAssertEqual(try ProfileFile.decode(ProfileFile.encode(p)), p)
     }
+    func testReactivateAfterSwitchIsOptionalAndRoundTrips() throws {
+        let old = #"{"profiles":[{"bundle_id":"a","name":"A","return_before_start":false,"return_after_commit":false,"language":null}]}"#
+        XCTAssertEqual(try ProfileFile.decode(Data(old.utf8)).first?.reactivateAfterSwitch, false)
+        let p = [Profile(bundleID: "w", name: "Wow", reactivateAfterSwitch: true)]
+        XCTAssertEqual(try ProfileFile.decode(ProfileFile.encode(p)), p)
+    }
     func testUnknownKeyIsErrorWithSuggestion() {
         let json = #"{"profiles":[{"bundle_id":"a","name":"A","return_before_start":true,"return_after_commit":true,"langauge":null}]}"#
         XCTAssertThrowsError(try ProfileFile.decode(Data(json.utf8))) {
