@@ -14,8 +14,7 @@ actor Recognizer {
     private var engine: AVAudioEngine?
     private var loop: Task<Void, Never>?
     private let buffer = SampleBuffer()
-    private var confirmed: [Word] = []
-    private var volatile: [Word] = []
+    private var windowing = Windowing()
     private var language: Language?
 
     nonisolated static func modelOnDisk() -> Bool {
@@ -56,8 +55,7 @@ actor Recognizer {
         guard asr != nil else { throw ASRError.notInitialized }
         await cancel()
         self.language = language.flatMap(Language.init(rawValue:))
-        confirmed = []
-        volatile = []
+        windowing = Windowing()
         buffer.reset()
 
         let engine = AVAudioEngine()
@@ -93,34 +91,45 @@ actor Recognizer {
     private func step() async -> (confirmed: String, marked: String)? {
         let samples = buffer.snapshot()
         guard let words = try? await decode(samples) else { return nil }
-        let duration = Double(samples.count) / 16_000
-        var rest = words
-        if let c = Segmenter.confirmation(words: words, segmentDuration: duration) {
-            confirmed += c.words
-            rest = Array(words.dropFirst(c.words.count))
-            buffer.drop(first: Int(c.cutTime * 16_000))
-        }
-        volatile = rest
-        return view()
+        let drop = windowing.update(words: words, segmentDuration: Double(samples.count) / 16_000)
+        buffer.drop(first: Int(drop * 16_000))
+        return windowing.text
     }
 
-    private func view() -> (confirmed: String, marked: String) {
-        let c = Segmenter.join(confirmed)
-        let v = Segmenter.join(volatile)
-        return (c, (c.isEmpty || v.isEmpty ? "" : " ") + v)
+    /// What one dictation took, for the log (no text).
+    struct Summary: Sendable {
+        var windows: Int
+        var audioSeconds: Double
+        var finalDecoded: Bool
     }
 
     /// Stops the microphone and returns everything recognized in this dictation.
-    func finish() async -> String {
+    func finish() async -> (text: String, summary: Summary) {
+        // The tap hands over audio in blocks of about 0.1 s: wait for the last
+        // one, so the words said right before the stop are in the buffer.
+        try? await Task.sleep(for: .milliseconds(200))
         stopMicrophone()
         loop?.cancel()
         await loop?.value
         loop = nil
         let samples = buffer.snapshot()
-        if samples.count >= 1_600, let words = try? await decode(samples) { volatile = words }
-        let (c, m) = view()
-        return c + m
+        var decodes: [[Word]] = []
+        if samples.count >= 1_600 {
+            for silence in Self.trailingSilence {
+                if let words = try? await decode(samples + silence) { decodes.append(words) }
+            }
+            windowing.finish(decodes: decodes)
+        }
+        let decoded = !decodes.isEmpty
+        let (c, m) = windowing.text
+        return (c + m, Summary(windows: windowing.windows, audioSeconds: Double(buffer.total) / 16_000,
+                               finalDecoded: decoded))
     }
+
+    /// The recognizer may drop a last word that ends right at the end of the
+    /// audio; silence after it lets it close the word. Two lengths give two
+    /// slightly different inputs, in case one decode skips a phrase.
+    static let trailingSilence = [16_000, 24_000].map { [Float](repeating: 0, count: $0) }
 
     func cancel() async {
         stopMicrophone()

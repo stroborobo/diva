@@ -11,7 +11,7 @@ IDENTITY ?= Apple Development
 # (dot-separated integers, small: macOS reads CFBundleVersion as such)
 BUILD := $(shell date +%y%m%d.%H%M)
 
-.PHONY: build test install uninstall check-input-source
+.PHONY: build test install uninstall check-input-source check-recognition
 
 test:
 	swift test
@@ -67,3 +67,19 @@ check-input-source: $(ROWPROBE)
 		echo "using the keyboard pane's cache"; \
 	else echo "keyboard pane has no cache yet: checking the list it will build"; fi
 	$(ROWPROBE)
+
+# Headless check of the windowing (DivaCore.Windowing) with the real model:
+# German speech from `say`, fed in real time and stopped right after the last
+# word. Fails on doubled words, capitals at seams, lost words or a lost tail.
+# Timing varies from run to run, so a pass is evidence, not proof.
+SPEECH := probe/windowed/audio/de-long
+WINDOWED := probe/windowed/.build/release/windowed
+
+$(SPEECH).aiff: $(SPEECH).txt
+	say -v Anna -r 170 -o $@ -f $<
+
+$(WINDOWED): probe/windowed/Sources/windowed/main.swift Sources/DivaCore/Segmenter.swift
+	cd probe/windowed && swift build -c release
+
+check-recognition: $(WINDOWED) $(SPEECH).aiff
+	$(WINDOWED) $(SPEECH).aiff $(SPEECH).txt --quiet

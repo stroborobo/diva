@@ -6,3 +6,4 @@ ime-spike/.build/
 .claude/settings.local.json
 .build/
 build/
+probe/windowed/audio/*.aiff

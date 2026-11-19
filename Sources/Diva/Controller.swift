@@ -159,10 +159,11 @@ final class Controller: ObservableObject {
         case .finalRecognitionRequested:
             let committed = state.dictation?.committed ?? ""
             Task {
-                let all = await recognizer.finish()
+                let (all, summary) = await recognizer.finish()
                 // Text in the field is never taken back: a final text that
                 // doesn't extend what is committed adds nothing.
                 let rest = all.hasPrefix(committed) ? String(all.dropFirst(committed.count)) : ""
+                log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, final decode \(summary.finalDecoded ? "ok" : "failed or too short"), final rest \(rest.count) characters (\(rest.split(separator: " ").count) words)\(all.hasPrefix(committed) ? "" : ", final text does not extend the committed text"))")
                 send(.finalTextRecognized(rest: rest))
             }
         case let .inputSourceRestored(id):
