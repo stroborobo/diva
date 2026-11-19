@@ -74,9 +74,16 @@ final class SteadyTests: XCTestCase {
     func testConfirmedWordsLeaveTheShownText() {
         var s = Steady()
         for _ in 0..<3 { _ = s.update(["a", "b", "c"]) }
-        s.confirmed(["a", "b"])
+        s.confirmed(["a", "b"], rest: ["c"])
         XCTAssertEqual(s.shown, ["c"])
         XCTAssertEqual(s.update(["c", "d"]), ["c"])
+    }
+
+    func testConfirmedWordsTheShownTextLackedShowTheRestAtOnce() {
+        var s = Steady()
+        for _ in 0..<3 { _ = s.update(["a"]) }
+        s.confirmed(["A", "b"], rest: ["c"])
+        XCTAssertEqual(s.shown, ["c"])
     }
 }
 

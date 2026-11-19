@@ -83,11 +83,13 @@ struct Steady: Equatable, Sendable {
         return shown
     }
 
-    /// The first `count` words were confirmed: they leave the marked text.
-    mutating func confirmed(_ words: [String]) {
+    /// `words` were confirmed: they leave the marked text. When the shown
+    /// text did not start with them, the rest after them is shown at once;
+    /// an empty mark until three decodes agree would flicker too.
+    mutating func confirmed(_ words: [String], rest: [String]) {
         let drop = { (ws: [String]) in ws.starts(with: words) ? Array(ws.dropFirst(words.count)) : nil }
         history = history.compactMap(drop)
-        shown = drop(shown) ?? []
+        shown = drop(shown) ?? rest
     }
 }
 
@@ -124,7 +126,7 @@ public struct Hearing: Equatable, Sendable {
         segment.removeFirst(min(drop, segment.count))
         decoded = max(0, count - drop)
         let newly = windowing.confirmed.dropFirst(before).map(\.text)
-        if !newly.isEmpty { steady.confirmed(newly) }
+        if !newly.isEmpty { steady.confirmed(newly, rest: windowing.volatile.map(\.text)) }
         let shown = steady.update(windowing.volatile.map(\.text))
         return (windowing.text.confirmed, Self.marked(shown, after: windowing.text.confirmed))
     }
