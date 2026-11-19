@@ -168,9 +168,10 @@ config {
     field_check_after: Duration = 150.milliseconds
     -- How long Diva waits for its input method to attach to a field.
     field_attach_timeout: Duration = 300.milliseconds
-    -- Audio before the first recognized text replaces the "…": shorter
-    -- stretches are mostly an unfinished first word and flicker.
-    first_text_after_audio: Duration = 1500.milliseconds
+    -- Speech heard before the first recognized text replaces the "…";
+    -- silence and noise don't count. Shorter stretches are mostly an
+    -- unfinished first word and flicker.
+    first_text_after_speech: Duration = 1500.milliseconds
 }
 
 ------------------------------------------------------------
@@ -358,7 +359,8 @@ rule FieldFound {
         ListeningStarted(d)
 
     -- The "…" shows at once that Diva listens; the first recognized text
-    -- replaces it. It is a placeholder, never committed as text.
+    -- replaces it. It is a placeholder, never committed as text (TextHeard
+    -- brings it back whenever nothing is marked).
 }
 
 rule NoFieldFound {
@@ -392,22 +394,26 @@ rule FieldCheckedWhileQuitting {
 -- change completely. Confirmed text beyond what is committed is committed
 -- into the field at once; the rest stays marked.
 rule TextHeard {
-    when: TextRecognized(d, confirmed, volatile, audio_heard)
+    when: TextRecognized(d, confirmed, volatile, speech_heard)
     requires: d.status = listening
-    requires: audio_heard >= config.first_text_after_audio
+    requires: speech_heard >= config.first_text_after_speech
+    let shown = if volatile = "": "…" else: volatile
     ensures:
         if confirmed.length > d.committed.length:
             TextCommittedIntoField(d, confirmed.substring(d.committed.length))
             d.committed = confirmed
-        d.marked = volatile
-        MarkedTextShown(d, volatile)
+        d.marked = shown
+        MarkedTextShown(d, shown)
 
     -- Text in the field is never taken back: should the recognizer ever
     -- report a confirmed text that doesn't extend the committed one, Diva
     -- commits nothing new from it.
 
     -- Earlier recognitions are ignored, so the "…" stays until then. A
-    -- short chat line stays marked until stop.
+    -- short chat line stays marked until stop. Whenever everything heard
+    -- is committed and nothing is marked, the "…" shows again: it says
+    -- Diva still listens, right where the text appears. It is never
+    -- committed and goes away at stop.
 }
 
 rule HotkeyStopsDictation {
@@ -601,7 +607,7 @@ surface SystemEvents {
             FieldChecked(d, has_text_field)
             HotkeyPressedToStop(d)
             FocusLeft(d)
-            TextRecognized(d, confirmed, volatile, audio_heard)
+            TextRecognized(d, confirmed, volatile, speech_heard)
             FinalTextRecognized(d, rest)
 
     -- The hotkey is global and fires on synthetic key presses too (Telekin
