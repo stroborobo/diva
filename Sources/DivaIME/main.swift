@@ -58,11 +58,10 @@ final class DivaIMEController: IMKInputController {
         focusMayBeLost()
     }
 
-    /// The client commits when it loses the field; the app decides what is
-    /// committed, so only report it.
+    /// The app decides what is committed, so only log it. Not a focus loss
+    /// in itself (FieldTracker): WoW asks when its chat opens.
     override func commitComposition(_ sender: Any!) {
         log("asked to commit by \(clientID(sender))")
-        focusMayBeLost()
     }
 
     /// Decided a moment later: an activate of this client right before or

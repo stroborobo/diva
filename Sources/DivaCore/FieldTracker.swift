@@ -5,10 +5,15 @@
 // moment: an activate and a deactivate of the same client within a few
 // milliseconds, on app activation and while text arrives; their client still
 // takes text afterwards. Such a pair is not a focus change. A real one is a
-// deactivate (or commitComposition) with no activate of that client close to
-// it, or another client attaching with no activate of the dictation's client
+// deactivate with no activate of that client close to it, or another client
+// attaching with no activate of the dictation's client
 // close to it: WoW does not deactivate its client when it goes to the
 // background, so another app's field attaching is the only sign.
+//
+// A commit request alone is no focus change: WoW sends one when its chat
+// opens, and the client keeps the field until it detaches. Diva's own
+// fields (its settings window, in front for a moment while Diva hands the
+// front back to the app) are not tracked at all.
 public struct FieldTracker: Equatable, Sendable {
     /// An activate of the same client this close to a deactivate makes it a toggle.
     public static let toggleWindow = 0.15
@@ -25,6 +30,7 @@ public struct FieldTracker: Equatable, Sendable {
     public init() {}
 
     public mutating func activate(_ client: Int, app: String, at time: Double) {
+        guard app != Wire.appBundleID else { return }
         attachedNow = client
         apps[client] = app
         lastActivate[client] = time
@@ -62,7 +68,7 @@ public struct FieldTracker: Equatable, Sendable {
     /// Asked `toggleWindow` after `other` attached at `time`: whether it took
     /// the focus from the field this dictation writes to.
     public func isTakenOver(by other: Int, at time: Double) -> Bool {
-        guard begun, let target, other != target else { return false }
+        guard begun, let target, other != target, apps[other] != nil else { return false }
         return isFocusLoss(target, at: time)
     }
 }

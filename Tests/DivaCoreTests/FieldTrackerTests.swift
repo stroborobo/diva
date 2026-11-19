@@ -100,8 +100,8 @@ final class FieldTrackerReplayTests: XCTestCase {
             case let .detach(id):
                 t.deactivate(id)
                 if begun { checks.append((due, time, { $0.target == id && $0.isFocusLoss(id, at: time) })) }
-            case let .commitAsked(id):
-                if begun { checks.append((due, time, { $0.target == id && $0.isFocusLoss(id, at: time) })) }
+            case .commitAsked:
+                break // not a focus loss in itself (the input method only logs it)
             }
         }
         return checks.first { $0.check(t) }?.at
@@ -122,6 +122,39 @@ final class FieldTrackerReplayTests: XCTestCase {
 
     func testTheClaudeAppTakingTheFocusFromWoWEndsTheDictation() {
         XCTAssertEqual(replay(log, begin: 35.708), 37.787)
+    }
+
+    /// 18:27:11: no reactivation (WoW's field attached at begin); WoW asks to
+    /// commit 12 ms after begin, when its chat opens, and stays attached.
+    func testWoWsCommitRequestWhenItsChatOpensEndsNothing() {
+        let events: [(Double, Event)] = [
+            (10.000, .attach(Self.wow, "com.blizzard.worldofwarcraft")),
+            (11.810, .commitAsked(Self.wow)),
+            (14.000, .commitAsked(Self.wow)),
+        ]
+        XCTAssertNil(replay(events, begin: 11.798))
+    }
+
+    /// 18:27:00: no field at begin, so Diva reactivates; its own settings
+    /// window's field attaches while Diva is in front, then detaches later.
+    func testDivasOwnFieldDuringTheReactivationIsNeitherTheFieldNorAFocusLoss() {
+        let diva = 3
+        let events: [(Double, Event)] = [
+            (0.309, .attach(diva, "de.stroborobo.Diva")),
+            (0.312, .attach(Self.wow, "com.blizzard.worldofwarcraft")),
+            (0.316, .commitAsked(Self.wow)),
+            (0.336, .detach(Self.wow)),
+            (0.344, .attach(Self.wow, "com.blizzard.worldofwarcraft")),
+            (0.587, .detach(diva)),
+            (2.000, .commitAsked(Self.wow)),
+        ]
+        XCTAssertNil(replay(events, begin: 0.252))
+        var t = FieldTracker()
+        t.begin()
+        t.activate(diva, app: "de.stroborobo.Diva", at: 0.309)
+        XCTAssertNil(t.fieldApp)
+        t.activate(Self.wow, app: "com.blizzard.worldofwarcraft", at: 0.312)
+        XCTAssertEqual(t.fieldApp, "com.blizzard.worldofwarcraft")
     }
 
     func testWoWsOwnTogglesAndTheReactivateStepEndNothing() {
