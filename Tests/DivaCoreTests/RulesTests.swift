@@ -22,7 +22,19 @@ final class RulesTests: XCTestCase {
     func testStartPressesReturnThenChecksField() {
         let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de")])
         XCTAssertEqual(s.dictation?.status, .starting)
-        XCTAssertEqual(fx, [.returnPressed, .fieldCheckRequested(after: .milliseconds(150)), .inputSourceSwitchedToDiva])
+        XCTAssertEqual(fx, [.returnPressed, .inputSourceSwitchedToDiva, .fieldCheckRequested(after: .milliseconds(150))])
+    }
+
+    func testReactivationIsRequestedBeforeTheFieldCheckUnlessNever() {
+        for mode in Reactivation.allCases {
+            var p = wow; p.returnBeforeStart = false; p.reactivateAfterSwitch = mode
+            let fx = run(ready(profiles: [p]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de")]).1
+            let reactivation: [Effect] = mode == .never ? [] : [.appReactivationRequested(bundleID: "wow", mode)]
+            XCTAssertEqual(fx, [.inputSourceSwitchedToDiva] + reactivation + [.fieldCheckRequested(after: .milliseconds(150))])
+        }
+        // without a profile, no reactivation
+        let fx = run(ready(), [.hotkeyPressed(targetBundleID: "other", activeInputSource: "de")]).1
+        XCTAssertEqual(fx, [.inputSourceSwitchedToDiva, .fieldCheckRequested(after: .milliseconds(150))])
     }
 
     func testFieldFoundSwitchesAndListens() {
@@ -164,8 +176,10 @@ final class RulesTests: XCTestCase {
         s = run(s, [.addProfile(bundleID: "me", name: "Diva"), .addProfile(bundleID: "a", name: "A"),
                     .addProfile(bundleID: "a", name: "A2")]).0
         XCTAssertEqual(s.profiles.map(\.bundleID), ["a"])
-        s = run(s, [.changeProfile(bundleID: "a", returnBeforeStart: true, returnAfterCommit: false, language: "de")]).0
+        s = run(s, [.changeProfile(bundleID: "a", returnBeforeStart: true, returnAfterCommit: false,
+                                  reactivateAfterSwitch: .whenNoField, language: "de")]).0
         XCTAssertEqual(s.profiles[0].language, "de")
+        XCTAssertEqual(s.profiles[0].reactivateAfterSwitch, .whenNoField)
         XCTAssertTrue(run(s, [.removeProfile(bundleID: "a")]).0.profiles.isEmpty)
     }
 }

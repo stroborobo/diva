@@ -18,6 +18,15 @@ public enum RefuseReason: Equatable, Sendable {
 
 public enum SettingsPane: Equatable, Sendable { case microphone, accessibility, keyboard }
 
+/// When Diva hands the front back to the app after switching to its input
+/// source; whenNoField: only if no field of that app is attached right after
+/// the switch.
+public enum Reactivation: String, Codable, CaseIterable, Equatable, Sendable {
+    case never
+    case whenNoField = "when_no_field"
+    case always
+}
+
 public struct Profile: Codable, Equatable, Sendable {
     public var bundleID: String
     public var name: String
@@ -26,11 +35,11 @@ public struct Profile: Codable, Equatable, Sendable {
     public var language: String?
     /// After the switch to Diva, Diva activates itself and then this app
     /// again: an app that attaches the input method only when it becomes
-    /// active (WoW) then attaches it. Not in the spec; only in profiles.json.
-    public var reactivateAfterSwitch: Bool
+    /// active (WoW) then attaches it.
+    public var reactivateAfterSwitch: Reactivation
 
     public init(bundleID: String, name: String, returnBeforeStart: Bool = false,
-                returnAfterCommit: Bool = false, language: String? = nil, reactivateAfterSwitch: Bool = false) {
+                returnAfterCommit: Bool = false, language: String? = nil, reactivateAfterSwitch: Reactivation = .never) {
         self.bundleID = bundleID
         self.name = name
         self.returnBeforeStart = returnBeforeStart
@@ -87,7 +96,8 @@ public enum Event: Equatable, Sendable {
     case finalTextRecognized(rest: String)
     case focusLeft
     case addProfile(bundleID: String, name: String)
-    case changeProfile(bundleID: String, returnBeforeStart: Bool, returnAfterCommit: Bool, language: String?)
+    case changeProfile(bundleID: String, returnBeforeStart: Bool, returnAfterCommit: Bool,
+                       reactivateAfterSwitch: Reactivation, language: String?)
     case removeProfile(bundleID: String)
     case quit
 }
@@ -100,6 +110,7 @@ public enum Effect: Equatable, Sendable {
     case returnPressed
     case fieldCheckRequested(after: Duration)
     case inputSourceSwitchedToDiva
+    case appReactivationRequested(bundleID: String, Reactivation)
     case listeningStarted(language: String?)
     case warningTonePlayed
     case dictationRefused(RefuseReason)
@@ -201,7 +212,13 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
                                 status: .starting, previousInputSource: active,
                                 committed: "", marked: "")
         if profile?.returnBeforeStart == true { fx.append(.returnPressed) }
-        fx += [.fieldCheckRequested(after: fieldCheckAfter), .inputSourceSwitchedToDiva]
+        fx.append(.inputSourceSwitchedToDiva)
+        if let profile, profile.reactivateAfterSwitch != .never {
+            fx.append(.appReactivationRequested(bundleID: profile.bundleID, profile.reactivateAfterSwitch))
+        }
+        // Last: the app runs effects in order, and the field check waits for
+        // the switch and the reactivation.
+        fx.append(.fieldCheckRequested(after: fieldCheckAfter))
 
     case let .fieldChecked(hasField):
         guard let d = s.dictation, d.status == .starting else { break }
@@ -252,10 +269,11 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         else { break }
         s.profiles.append(Profile(bundleID: bundleID, name: name))
 
-    case let .changeProfile(bundleID, before, after, language):
+    case let .changeProfile(bundleID, before, after, reactivate, language):
         if let i = s.profiles.firstIndex(where: { $0.bundleID == bundleID }) {
             s.profiles[i].returnBeforeStart = before
             s.profiles[i].returnAfterCommit = after
+            s.profiles[i].reactivateAfterSwitch = reactivate
             s.profiles[i].language = language
         }
 

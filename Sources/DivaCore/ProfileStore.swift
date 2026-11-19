@@ -58,12 +58,19 @@ public enum ProfileFile {
             case let s as String: language = s
             default: throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `language` must be text or null")
             }
-            // Optional: profiles written before it existed stay valid.
-            let reactivate: Bool
+            // Optional: profiles written before it existed stay valid. The
+            // earlier Boolean form reads as always (true) or never (false).
+            let reactivate: Reactivation
             switch item["reactivate_after_switch"] {
-            case nil: reactivate = false
-            case let b as Bool: reactivate = b
-            default: throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `reactivate_after_switch` must be true or false")
+            case nil: reactivate = .never
+            case let s as String:
+                guard let r = Reactivation(rawValue: s) else {
+                    throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `reactivate_after_switch` must be \(Reactivation.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))")
+                }
+                reactivate = r
+            case let b as NSNumber where CFGetTypeID(b) == CFBooleanGetTypeID(): reactivate = b.boolValue ? .always : .never
+            default:
+                throw ProfileFileError(description: "profiles.json: profiles[\(i)]: `reactivate_after_switch` must be \(Reactivation.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))")
             }
             guard seen.insert(id).inserted else {
                 throw ProfileFileError(description: "profiles.json: profiles[\(i)]: duplicate bundle_id `\(id)`")
@@ -77,7 +84,7 @@ public enum ProfileFile {
         let items: [[String: Any]] = profiles.map {
             ["bundle_id": $0.bundleID, "name": $0.name, "return_before_start": $0.returnBeforeStart,
              "return_after_commit": $0.returnAfterCommit, "language": $0.language as Any? ?? NSNull(),
-             "reactivate_after_switch": $0.reactivateAfterSwitch]
+             "reactivate_after_switch": $0.reactivateAfterSwitch.rawValue]
         }
         return try JSONSerialization.data(withJSONObject: ["profiles": items],
                                           options: [.prettyPrinted, .sortedKeys])

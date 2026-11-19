@@ -84,6 +84,11 @@ struct SettingsView: View {
                     Text(p.name).frame(width: 160, alignment: .leading)
                     Toggle("Return vorher", isOn: bind(p, \.returnBeforeStart))
                     Toggle("Return nachher", isOn: bind(p, \.returnAfterCommit))
+                    Picker("Fensterwechsel", selection: reactivation(p)) {
+                        Text("nie").tag(Reactivation.never)
+                        Text("wenn kein Feld").tag(Reactivation.whenNoField)
+                        Text("immer").tag(Reactivation.always)
+                    }.frame(width: 220)
                     Picker("", selection: language(p)) {
                         Text("automatisch").tag("")
                         ForEach(Language.allCases, id: \.rawValue) {
@@ -132,7 +137,16 @@ struct SettingsView: View {
         Binding(get: { p[keyPath: key] }, set: { value in
             var q = p; q[keyPath: key] = value
             controller.send(.changeProfile(bundleID: p.bundleID, returnBeforeStart: q.returnBeforeStart,
-                                           returnAfterCommit: q.returnAfterCommit, language: q.language))
+                                           returnAfterCommit: q.returnAfterCommit,
+                                           reactivateAfterSwitch: q.reactivateAfterSwitch, language: q.language))
+        })
+    }
+
+    private func reactivation(_ p: Profile) -> Binding<Reactivation> {
+        Binding(get: { p.reactivateAfterSwitch }, set: { value in
+            controller.send(.changeProfile(bundleID: p.bundleID, returnBeforeStart: p.returnBeforeStart,
+                                           returnAfterCommit: p.returnAfterCommit,
+                                           reactivateAfterSwitch: value, language: p.language))
         })
     }
 
@@ -140,6 +154,7 @@ struct SettingsView: View {
         Binding(get: { p.language ?? "" }, set: { value in
             controller.send(.changeProfile(bundleID: p.bundleID, returnBeforeStart: p.returnBeforeStart,
                                            returnAfterCommit: p.returnAfterCommit,
+                                           reactivateAfterSwitch: p.reactivateAfterSwitch,
                                            language: value.isEmpty ? nil : value))
         })
     }

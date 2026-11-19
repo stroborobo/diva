@@ -9,9 +9,16 @@ final class ProfileFileTests: XCTestCase {
     }
     func testReactivateAfterSwitchIsOptionalAndRoundTrips() throws {
         let old = #"{"profiles":[{"bundle_id":"a","name":"A","return_before_start":false,"return_after_commit":false,"language":null}]}"#
-        XCTAssertEqual(try ProfileFile.decode(Data(old.utf8)).first?.reactivateAfterSwitch, false)
-        let p = [Profile(bundleID: "w", name: "Wow", reactivateAfterSwitch: true)]
+        XCTAssertEqual(try ProfileFile.decode(Data(old.utf8)).first?.reactivateAfterSwitch, .never)
+        let p = Reactivation.allCases.map { Profile(bundleID: $0.rawValue, name: "W", reactivateAfterSwitch: $0) }
         XCTAssertEqual(try ProfileFile.decode(ProfileFile.encode(p)), p)
+    }
+    func testTheEarlierBooleanReactivationIsMigrated() throws {
+        let json = { (v: String) in #"{"profiles":[{"bundle_id":"w","name":"W","return_before_start":false,"return_after_commit":false,"language":null,"reactivate_after_switch":\#(v)}]}"# }
+        XCTAssertEqual(try ProfileFile.decode(Data(json("true").utf8)).first?.reactivateAfterSwitch, .always)
+        XCTAssertEqual(try ProfileFile.decode(Data(json("false").utf8)).first?.reactivateAfterSwitch, .never)
+        XCTAssertThrowsError(try ProfileFile.decode(Data(json("1").utf8)))
+        XCTAssertThrowsError(try ProfileFile.decode(Data(json(#""sometimes""#).utf8)))
     }
     func testUnknownKeyIsErrorWithSuggestion() {
         let json = #"{"profiles":[{"bundle_id":"a","name":"A","return_before_start":true,"return_after_commit":true,"langauge":null}]}"#

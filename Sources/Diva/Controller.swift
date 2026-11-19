@@ -19,7 +19,6 @@ final class Controller: ObservableObject {
     var showSettings: () -> Void = {}
     /// Set by fieldCheckRequested, started once the switch to Diva is done, so
     /// the wait counts from the switch and not from the hotkey.
-    private var pendingFieldCheck: Duration?
     /// When the last ⇧F12 arrived; the log counts each step from it.
     private var hotkeyAt = ContinuousClock.now
     /// Text committed into the field during this dictation, and when it began:
@@ -107,10 +106,18 @@ final class Controller: ObservableObject {
     /// Profile option `reactivate_after_switch`: WoW attaches the input
     /// method only when it becomes active, not when the source changes. So
     /// Diva activates itself (it has no window to show) and hands activation
-    /// back. Every step is logged with its time, to see whether the game
-    /// flickers or loses keys.
-    private func reactivateIfProfileAsks() async {
-        guard let id = state.dictation?.targetBundleID, state.profile(for: id)?.reactivateAfterSwitch == true else { return }
+    /// back. Every step is logged with its time, to see what it costs.
+    /// when_no_field: only if no field of the app is attached right after
+    /// the switch.
+    private func reactivate(_ id: String, _ mode: Reactivation) async {
+        if mode == .whenNoField {
+            let reply = await ime.send(.hasField)
+            guard reply != id else {
+                log("reactivate: when_no_field, field of \(id) attached \(sinceHotkey): not reactivating")
+                return
+            }
+            log("reactivate: when_no_field, no field of \(id) attached (input method: \(reply.map { $0.isEmpty ? "none" : $0 } ?? "unanswered")) \(sinceHotkey): reactivating")
+        }
         guard let target = NSWorkspace.shared.frontmostApplication, target.bundleIdentifier == id else {
             log("reactivate: skipped, \(id) is not frontmost (frontmost \(frontmost))")
             return
@@ -141,7 +148,7 @@ final class Controller: ObservableObject {
         log("⇧F12 in \(front?.bundleIdentifier ?? "?") (pid \(front?.processIdentifier ?? 0)), source \(InputSource.current()), dictation \(state.dictation.map { "\($0.status)" } ?? "none"), keys held \(Keys.heldModifiers())")
         recheck()
         let profile = state.profile(for: front?.bundleIdentifier)
-        log("profile: \(profile.map { "\($0.name), Return before \($0.returnBeforeStart), Return after \($0.returnAfterCommit), language \($0.language ?? "auto")" } ?? "none"); model \(state.model), microphone \(state.microphone), input source ready \(state.inputSourceReady), Accessibility \(state.accessibility)")
+        log("profile: \(profile.map { "\($0.name), Return before \($0.returnBeforeStart), Return after \($0.returnAfterCommit), reactivate \($0.reactivateAfterSwitch.rawValue), language \($0.language ?? "auto")" } ?? "none"); model \(state.model), microphone \(state.microphone), input source ready \(state.inputSourceReady), Accessibility \(state.accessibility)")
         send(.hotkeyPressed(targetBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
                             activeInputSource: InputSource.current()))
     }
@@ -160,22 +167,20 @@ final class Controller: ObservableObject {
             log("pressing Return in \(frontmost) \(sinceHotkey), keys held \(Keys.heldModifiers())")
             Keys.pressReturn()
         case let .fieldCheckRequested(after):
-            pendingFieldCheck = after
+            // Comes after the switch and any reactivation.
+            Task {
+                try? await Task.sleep(for: after)
+                let found = await checkField()
+                log("field check \(sinceHotkey): \(found ? "field attached" : "no field"), source \(InputSource.current()), frontmost \(frontmost)")
+                send(.fieldChecked(hasTextField: found))
+            }
         case .inputSourceSwitchedToDiva:
             await ensureIME()
             let begun = await ime.send(.begin)
             let status = InputSource.selectDiva()
             log("switched to Diva \(sinceHotkey): begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current()), frontmost \(frontmost)")
-            await reactivateIfProfileAsks()
-            if let after = pendingFieldCheck {
-                pendingFieldCheck = nil
-                Task {
-                    try? await Task.sleep(for: after)
-                    let found = await checkField()
-                    log("field check \(sinceHotkey): \(found ? "field attached" : "no field"), source \(InputSource.current()), frontmost \(frontmost)")
-                    send(.fieldChecked(hasTextField: found))
-                }
-            }
+        case let .appReactivationRequested(id, mode):
+            await reactivate(id, mode)
         case let .listeningStarted(language):
             committedSoFar = ""
             dictationStart = Date()
