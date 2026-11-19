@@ -117,6 +117,11 @@ enum DictationStatus { starting | listening | committing }
 
 enum RefuseReason { model_not_ready | no_microphone | no_accessibility | no_input_source | no_text_field }
 
+-- When Diva hands the front back to the app after switching to its input
+-- source. when_no_field: only if no field of that app is attached right
+-- after the switch.
+enum Reactivation { never | when_no_field | always }
+
 
 ------------------------------------------------------------
 -- Entities
@@ -142,6 +147,7 @@ entity Profile {
     name: String                    -- as macOS showed it when the profile was added
     return_before_start: Boolean
     return_after_commit: Boolean
+    reactivate_after_switch: Reactivation
     language: String?               -- one of the recognizer's languages, passed as a hint; null: it detects the language
 }
 
@@ -322,6 +328,14 @@ rule HotkeyStartsDictation {
             ReturnPressed()
         FieldCheckRequested(after: config.field_check_after)
         InputSourceSwitchedToDiva()
+        if exists profile and profile.reactivate_after_switch != never:
+            AppReactivationRequested(target_bundle_id, profile.reactivate_after_switch)
+
+    -- Reactivation: Diva activates itself, then the app again, before the
+    -- field check. For apps that attach an input method only when they
+    -- become active (WoW never attaches on a switch while in front). Its
+    -- cost is visible: the app loses the front for about 50 ms; in WoW
+    -- the mouse cursor shows and held movement stops.
 }
 
 rule HotkeyRefused {
@@ -479,6 +493,7 @@ rule AddProfile {
         name: name,
         return_before_start: false,
         return_after_commit: false,
+        reactivate_after_switch: never,
         language: null
     )
 
@@ -488,10 +503,11 @@ rule AddProfile {
 }
 
 rule ChangeProfile {
-    when: ChangeProfile(user, profile, return_before_start, return_after_commit, language?)
+    when: ChangeProfile(user, profile, return_before_start, return_after_commit, reactivate_after_switch, language?)
     ensures:
         profile.return_before_start = return_before_start
         profile.return_after_commit = return_after_commit
+        profile.reactivate_after_switch = reactivate_after_switch
         profile.language = language
 }
 
@@ -567,6 +583,7 @@ surface Settings {
             p.name
             p.return_before_start
             p.return_after_commit
+            p.reactivate_after_switch
             p.language
 
     provides:
@@ -577,7 +594,7 @@ surface Settings {
         OpenInputSourceSettings(user)
         AddProfile(user, bundle_id, name)
         for p in Profiles:
-            ChangeProfile(user, p, return_before_start, return_after_commit, language?)
+            ChangeProfile(user, p, return_before_start, return_after_commit, reactivate_after_switch, language?)
             RemoveProfile(user, p)
 
     -- On top, what Diva needs, one line each with its state and, while it
@@ -587,7 +604,8 @@ surface Settings {
     -- input source (while missing, it says plainly: add "Diva" under
     -- Keyboard, Text Input, Input Sources; button "Tastatur-Einstellungen
     -- öffnen"). Below, one row per profile: name,
-    -- "Return vorher", "Return nachher", a language menu ("automatisch"
+    -- "Return vorher", "Return nachher", a menu "Fensterwechsel" ("nie",
+    -- "wenn kein Feld", "immer"), a language menu ("automatisch"
     -- plus the recognizer's languages); "+" and "–" below. No styling
     -- effort.
 }
