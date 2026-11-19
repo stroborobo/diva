@@ -10,7 +10,7 @@
 -- Includes: a fixed hotkey that starts and stops dictation; switching to
 --   Diva's input source and back; live text as marked text in the field,
 --   replaced on every new recognition, confirmed text committed as it
---   comes; a profile per app (Return before start, Return after commit,
+--   comes; a profile per app (key before start, key after commit,
 --   language); downloading the speech model on a click and loading it;
 --   checking the microphone and Accessibility permissions and Diva's
 --   input source, with a button for each in the settings window; a
@@ -18,7 +18,7 @@
 --   quit.
 -- Excludes (0.1.0 holds only what the yardstick needs):
 --   - Recording another hotkey (fixed ⇧F12)
---   - Keys other than Return before start and after commit
+--   - Key combinations with modifiers before start and after commit
 --   - Start at login as a setting (macOS login items still work)
 --   - Hiding Diva's input source from the input source list
 --   - Sounds for start and end; a menu bar icon that shows listening
@@ -122,6 +122,11 @@ enum RefuseReason { model_not_ready | no_microphone | no_accessibility | no_inpu
 -- after the switch.
 enum Reactivation { never | when_no_field | always }
 
+-- The key a profile presses before start or after commit, chosen from a
+-- menu. F13–F20 are on no keyboard here, so an app can bind them freely
+-- (in WoW e.g. to open the chat).
+enum ProfileKey { none | return | escape | f13 | f14 | f15 | f16 | f17 | f18 | f19 | f20 }
+
 
 ------------------------------------------------------------
 -- Entities
@@ -145,8 +150,8 @@ entity Diva {
 entity Profile {
     bundle_id: String               -- how macOS identifies the app; the same across its updates
     name: String                    -- as macOS showed it when the profile was added
-    return_before_start: Boolean
-    return_after_commit: Boolean
+    key_before_start: ProfileKey
+    key_after_commit: ProfileKey
     reactivate_after_switch: Reactivation
     language: String?               -- one of the recognizer's languages, passed as a hint; null: it detects the language
 }
@@ -169,7 +174,7 @@ entity Dictation {
 
 config {
     hotkey: String = "⇧F12"
-    -- Time the app needs after Return before start, e.g. for WoW to open
+    -- Time the app needs after the key before start, e.g. for WoW to open
     -- its chat field, before Diva looks for the focused text field.
     field_check_after: Duration = 150.milliseconds
     -- How long Diva waits for its input method to attach to a field.
@@ -302,7 +307,7 @@ rule AccessibilityChanges {
 -- Rules: dictation
 ------------------------------------------------------------
 
--- The hotkey while nothing runs and Diva is ready. A profile's Return
+-- The hotkey while nothing runs and Diva is ready. A profile's key
 -- before start is pressed first (in WoW it opens the chat); only
 -- field_check_after later does Diva look for the focused text field: it
 -- switches to its own input source and waits up to field_attach_timeout
@@ -314,7 +319,7 @@ rule HotkeyStartsDictation {
     requires: app.model_state = ready
     requires: app.microphone = granted
     requires: app.input_source_ready
-    requires: not (exists profile and (profile.return_before_start or profile.return_after_commit))
+    requires: not (exists profile and (profile.key_before_start != none or profile.key_after_commit != none))
         or app.accessibility
     ensures:
         Dictation.created(
@@ -326,8 +331,8 @@ rule HotkeyStartsDictation {
             committed: "",
             marked: ""
         )
-        if exists profile and profile.return_before_start:
-            ReturnPressed()
+        if exists profile and profile.key_before_start != none:
+            KeyPressed(profile.key_before_start)
         FieldCheckRequested(after: config.field_check_after)
         InputSourceSwitchedToDiva()
         if exists profile and profile.reactivate_after_switch != never:
@@ -346,7 +351,7 @@ rule HotkeyRefused {
     requires: app.current.count = 0
     requires: app.model_state != ready or app.microphone != granted
         or not app.input_source_ready
-        or (exists profile and (profile.return_before_start or profile.return_after_commit)
+        or (exists profile and (profile.key_before_start != none or profile.key_after_commit != none)
             and not app.accessibility)
     ensures:
         WarningTonePlayed()
@@ -357,10 +362,10 @@ rule HotkeyRefused {
                 else: no_accessibility
         )
 
-    -- Nothing else happens: no Return, no input source switch. The menu
+    -- Nothing else happens: no key, no input source switch. The menu
     -- and the settings window already show why; the tone is the only
     -- other signal. Accessibility counts only for a profile that presses
-    -- Return.
+    -- a key.
 }
 
 rule FieldFound {
@@ -390,7 +395,7 @@ rule NoFieldFound {
         DictationRefused(reason: no_text_field)
         not exists d
 
-    -- A Return already pressed before start is not taken back, and Diva
+    -- A key already pressed before start is not taken back, and Diva
     -- presses none after.
 }
 
@@ -449,7 +454,8 @@ rule HotkeyStopsDictation {
 -- the text so far stays in the field it was dictated into. The marked
 -- text is committed there as it stands (the input method is asked to
 -- commit when it loses the field); what the recognizer still had is
--- dropped. No Return: it would go to the app that has the focus now.
+-- dropped. No key after commit: it would go to the app that has the
+-- focus now.
 rule FocusLeavesField {
     when: FocusLeft(d)
     requires: d.status in {starting, listening}
@@ -464,7 +470,7 @@ rule FocusLeavesField {
 }
 
 -- The recognizer has decoded the rest. It is committed (possibly empty),
--- then the input source goes back, then the profile's Return.
+-- then the input source goes back, then the profile's key after commit.
 rule DictationCommits {
     when: FinalTextRecognized(d, rest)
     let profile = Profile{bundle_id: d.target_bundle_id}
@@ -472,16 +478,16 @@ rule DictationCommits {
     ensures:
         TextCommittedIntoField(d, rest)
         InputSourceRestored(d.previous_input_source)
-        if exists profile and profile.return_after_commit:
-            ReturnPressed()
+        if exists profile and profile.key_after_commit != none:
+            KeyPressed(profile.key_after_commit)
         not exists d
         if app.quitting:
             DivaQuit()
 
-    -- Return comes only after the field has taken the commit: only Diva
+    -- The key comes only after the field has taken the commit: only Diva
     -- knows when the text is final, which is why Telekin sends just the
-    -- hotkey. Return is pressed even when nothing was recognized (in WoW
-    -- it closes the empty chat). The committed rest is the final
+    -- hotkey. It is pressed even when nothing was recognized (in WoW
+    -- Return closes the empty chat). The committed rest is the final
     -- recognition, not necessarily the last marked text.
 }
 
@@ -496,8 +502,8 @@ rule AddProfile {
     ensures: Profile.created(
         bundle_id: bundle_id,
         name: name,
-        return_before_start: false,
-        return_after_commit: false,
+        key_before_start: none,
+        key_after_commit: none,
         reactivate_after_switch: never,
         language: null
     )
@@ -508,10 +514,10 @@ rule AddProfile {
 }
 
 rule ChangeProfile {
-    when: ChangeProfile(user, profile, return_before_start, return_after_commit, reactivate_after_switch, language?)
+    when: ChangeProfile(user, profile, key_before_start, key_after_commit, reactivate_after_switch, language?)
     ensures:
-        profile.return_before_start = return_before_start
-        profile.return_after_commit = return_after_commit
+        profile.key_before_start = key_before_start
+        profile.key_after_commit = key_after_commit
         profile.reactivate_after_switch = reactivate_after_switch
         profile.language = language
 }
@@ -586,8 +592,8 @@ surface Settings {
         app.input_source_failure
         for p in Profiles:
             p.name
-            p.return_before_start
-            p.return_after_commit
+            p.key_before_start
+            p.key_after_commit
             p.reactivate_after_switch
             p.language
 
@@ -599,17 +605,18 @@ surface Settings {
         OpenInputSourceSettings(user)
         AddProfile(user, bundle_id, name)
         for p in Profiles:
-            ChangeProfile(user, p, return_before_start, return_after_commit, reactivate_after_switch, language?)
+            ChangeProfile(user, p, key_before_start, key_after_commit, reactivate_after_switch, language?)
             RemoveProfile(user, p)
 
     -- On top, what Diva needs, one line each with its state and, while it
     -- is missing, a button: model ("Herunterladen", or "Erneut versuchen"
     -- with the reason), microphone ("Freigeben"), Accessibility
-    -- ("Systemeinstellungen öffnen"; needed only for the Return keys),
+    -- ("Systemeinstellungen öffnen"; needed only for a profile's keys),
     -- input source (while missing, it says plainly: add "Diva" under
     -- Keyboard, Text Input, Input Sources; button "Tastatur-Einstellungen
     -- öffnen"). Below, one row per profile: name,
-    -- "Return vorher", "Return nachher", a menu "Fensterwechsel" ("nie",
+    -- the menus "Taste vorher" and "Taste nachher" ("keine", "Return",
+    -- "Esc", "F13" to "F20"), a menu "Fensterwechsel" ("nie",
     -- "wenn kein Feld", "immer"), a language menu ("automatisch"
     -- plus the recognizer's languages); "+" and "–" below. No styling
     -- effort.
