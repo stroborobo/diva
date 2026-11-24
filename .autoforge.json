@@ -1,7 +1,7 @@
 {
-  "autoforge": "0.9.0",
+  "autoforge": "0.9.1",
   "parts": {
-    ".claude/rules/autoforge.md": "sha256:30f547741f774a529e287574f1b5d713b8c736fdf3f377146529991c4c900037",
+    ".claude/rules/autoforge.md": "sha256:01a5c65146d968a5cf7bdce29f0591e39cae8dc88f0f7d654cc07508b67bf8ed",
     ".claude/settings.json": "sha256:fb9e95fc7b2385c90274c73433973637070632b24b7d215b2c740c448317ee72"
   }
 }
