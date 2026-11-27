@@ -2,8 +2,8 @@
 
 Dictation for the Mac with live text that keeps correcting itself while
 you speak, and vocabulary per app (first use case: World of Warcraft,
-through the Bo_Diva addon in `~/src/stroborobo/wow-addons`). Concept and
-state live in the vault project note *Diva*.
+through the Bo_Diva addon in
+[wow-addons](https://github.com/stroborobo/wow-addons)).
 
 ## asr-bench
 
@@ -70,3 +70,16 @@ what is still to check by hand (World of Warcraft with Telekin).
 - The "…" is a placeholder: when focus leaves before the first text, it is
   not committed into the field (the spec text would commit it).
 - Keys typed while Diva dictates are swallowed by the input method.
+
+## License
+
+Diva is released under the ISC license ([LICENSE](LICENSE)).
+
+Dependencies and the model, each under its own license:
+
+| Component | License | Source |
+| --- | --- | --- |
+| FluidAudio (`Package.swift`; ASR runtime) | Apache License 2.0 | https://github.com/FluidInference/FluidAudio |
+| WhisperKit (`asr-bench` only) | MIT | https://github.com/argmaxinc/WhisperKit |
+| swift-argument-parser (pulled in by the packages above) | Apache License 2.0 | https://github.com/apple/swift-argument-parser |
+| Parakeet TDT 0.6B v3 model (downloaded at runtime; NVIDIA's model, Core ML conversion by FluidInference) | CC BY 4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3, https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml |
