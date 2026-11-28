@@ -69,6 +69,36 @@ final class ProfileFileTests: XCTestCase {
         let one = #"{"bundle_id":"a","name":"A","return_before_start":false,"return_after_commit":false}"#
         XCTAssertThrowsError(try ProfileFile.decode(Data(#"{"profiles":[\#(one),\#(one)]}"#.utf8)))
     }
+    private func temporaryFile() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("diva-test-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir.appendingPathComponent("nested/profiles.json")
+    }
+    func testSaveThenLoadAgainstATemporaryFile() throws {
+        let url = try temporaryFile()
+        let p = [Profile(bundleID: "a", name: "A", keyBeforeStart: .f14, keyAfterCommit: .return, language: "en",
+                         reactivateAfterSwitch: .whenNoField), Profile(bundleID: "b", name: "B")]
+        try ProfileFile.save(p, to: url) // creates the missing folders
+        XCTAssertEqual(try ProfileFile.load(from: url), p)
+        try ProfileFile.save([], to: url) // replaces the file
+        XCTAssertEqual(try ProfileFile.load(from: url), [])
+    }
+    func testAnInvalidFileThrowsOnLoadAndStaysUntouched() throws {
+        let url = try temporaryFile()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let broken = Data(#"{"profiles":[{"bundle_id":"a"}]}"#.utf8)
+        try broken.write(to: url)
+        XCTAssertThrowsError(try ProfileFile.load(from: url))
+        XCTAssertEqual(try Data(contentsOf: url), broken)
+    }
+    func testTheSuggestionForAnUnknownTopKey() {
+        XCTAssertThrowsError(try ProfileFile.decode(Data(#"{"profile":[]}"#.utf8))) {
+            XCTAssertEqual("\($0)", "profiles.json: unknown key `profile` (did you mean `profiles`?)")
+        }
+        XCTAssertThrowsError(try ProfileFile.decode(Data(#"{"profiles":[],"zzzzzzzzzz":1}"#.utf8))) {
+            XCTAssertEqual("\($0)", "profiles.json: unknown key `zzzzzzzzzz`")
+        }
+    }
     func testMissingFileMeansNoProfiles() throws {
         XCTAssertEqual(try ProfileFile.load(from: URL(fileURLWithPath: "/nonexistent/x.json")), [])
     }

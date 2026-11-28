@@ -1,7 +1,7 @@
 import XCTest
 
 /// The input method's Info.plist and localized names: what macOS needs to
-/// list "Diva" with a name. Same keys as the working ime-spike, plus names.
+/// list "Diva" with a name.
 final class IMEBundleTests: XCTestCase {
     private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -11,7 +11,7 @@ final class IMEBundleTests: XCTestCase {
         return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     }
 
-    func testInfoPlistHasTheSpikesInputMethodKeys() throws {
+    func testInfoPlistHasTheInputMethodKeys() throws {
         let diva = try plist("Resources/DivaIME-Info.plist")
         for key in ["CFBundleIdentifier", "CFBundleName", "CFBundleDisplayName", "CFBundleExecutable",
                     "InputMethodConnectionName", "InputMethodServerControllerClass", "TISIntendedLanguage",

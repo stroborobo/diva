@@ -21,7 +21,7 @@ public enum SettingsPane: Equatable, Sendable { case microphone, accessibility, 
 /// When Diva hands the front back to the app after switching to its input
 /// source; whenNoField: only if no field of that app is attached right after
 /// the switch.
-public enum Reactivation: String, Codable, CaseIterable, Equatable, Sendable {
+public enum Reactivation: String, CaseIterable, Equatable, Sendable {
     case never
     case whenNoField = "when_no_field"
     case always
@@ -29,11 +29,11 @@ public enum Reactivation: String, Codable, CaseIterable, Equatable, Sendable {
 
 /// The key a profile presses before start or after commit. F13–F20 are on
 /// no keyboard here, so an app can bind them freely.
-public enum ProfileKey: String, Codable, CaseIterable, Sendable {
+public enum ProfileKey: String, CaseIterable, Sendable {
     case none, `return`, escape, f13, f14, f15, f16, f17, f18, f19, f20
 }
 
-public struct Profile: Codable, Equatable, Sendable {
+public struct Profile: Equatable, Sendable {
     public var bundleID: String
     public var name: String
     public var keyBeforeStart: ProfileKey
@@ -128,6 +128,9 @@ public enum Effect: Equatable, Sendable {
     case quit
 }
 
+// These three carry the spec's config values `field_check_after`,
+// `field_attach_timeout` and `first_text_after_speech`; `Steady.agreeing`
+// (Hearing.swift) is `steady_decodes`.
 public let fieldCheckAfter: Duration = .milliseconds(150)
 /// How long Diva waits for its input method to attach to a field.
 public let fieldAttachTimeout: Duration = .milliseconds(300)
@@ -135,6 +138,13 @@ public let fieldAttachTimeout: Duration = .milliseconds(300)
 public let firstTextAfterSpeech = 1.5
 /// Shown in the field from the start until the first text replaces it.
 public let listeningMark = "…"
+
+/// The text a dictation still has to commit when the final recognition is in.
+/// Text in the field is never taken back: a final text that does not extend
+/// the committed one adds nothing.
+public func finalRest(final: String, committed: String) -> String {
+    final.hasPrefix(committed) ? String(final.dropFirst(committed.count)) : ""
+}
 
 extension AppState {
     public func profile(for bundleID: String?) -> Profile? {

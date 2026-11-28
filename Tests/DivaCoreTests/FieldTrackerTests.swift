@@ -7,7 +7,7 @@ final class FieldTrackerTests: XCTestCase {
         t.activate(1, app: "claude", at: 0)
         t.deactivate(1)
         t.begin()
-        XCTAssertNil(t.fieldApp) // was: still "attached" from the Claude app
+        XCTAssertNil(t.fieldApp) // a client that detached before the dictation does not count
     }
 
     func testAClientStillAttachedAtBeginCounts() {
@@ -34,6 +34,25 @@ final class FieldTrackerTests: XCTestCase {
         t.begin()
         XCTAssertNil(t.fieldApp)
         XCTAssertNil(t.target)
+    }
+
+    func testEndForgetsDetachedClientsButKeepsTheAttachedOne() {
+        var t = FieldTracker()
+        t.activate(1, app: "claude", at: 0)
+        t.activate(2, app: "wow", at: 1)
+        t.deactivate(1)
+        t.begin()
+        t.end()
+        // the attached client is still the field of the next dictation
+        t.begin()
+        XCTAssertEqual(t.fieldApp, "wow")
+        XCTAssertTrue(t.isAttached(2))
+        XCTAssertFalse(t.isAttached(1))
+        // a detached client does not come back as a field
+        t.end()
+        t.deactivate(2)
+        t.begin()
+        XCTAssertNil(t.fieldApp)
     }
 
     func testAnActivateAndDeactivatePairIsNoFocusLoss() {

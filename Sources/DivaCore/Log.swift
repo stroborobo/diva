@@ -40,10 +40,13 @@ public enum DivaLog {
         })
     }
 
-    public static func timestamp(_ date: Date) -> String {
+    public static func timestamp(_ date: Date) -> String { timestampFormat.string(from: date) }
+
+    // DateFormatter is expensive to make; formatting from it is thread safe.
+    private nonisolated(unsafe) static let timestampFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
-        return f.string(from: date)
-    }
+        return f
+    }()
 }

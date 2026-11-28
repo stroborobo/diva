@@ -13,18 +13,19 @@ final class Hotkey {
     private var ref: EventHotKeyRef?
     private static var handler: (@MainActor () -> Void)?
 
-    /// ⇧F12 (spec: fixed).
-    func register(_ onPress: @escaping @MainActor () -> Void) -> Bool {
+    /// ⇧F12 (spec: fixed). Returns nil when it is registered, else what failed.
+    func register(_ onPress: @escaping @MainActor () -> Void) -> String? {
         Hotkey.handler = onPress
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
             MainActor.assumeIsolated { Hotkey.handler?() }
             return noErr
         }, 1, &spec, nil, nil)
+        guard installed == noErr else { return "InstallEventHandler: \(installed)" }
         let status = RegisterEventHotKey(UInt32(kVK_F12), UInt32(shiftKey),
                                          EventHotKeyID(signature: 0x44495641, id: 1),
                                          GetApplicationEventTarget(), 0, &ref)
-        return status == noErr
+        return status == noErr ? nil : "RegisterEventHotKey: \(status)"
     }
 
     func unregister() {
@@ -121,11 +122,25 @@ enum InputSource {
 
     static func current() -> String { id(of: TISCopyCurrentKeyboardInputSource().takeRetainedValue()) }
 
-    private static func list(_ filter: [CFString: Any]) -> [TISInputSource] {
-        (TISCreateInputSourceList(filter as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource]) ?? []
+    /// The input sources matching `filter`: every one macOS knows with
+    /// `includeAll`, else only the enabled ones.
+    private static func list(_ filter: [CFString: Any], includeAll: Bool = true) -> [TISInputSource] {
+        (TISCreateInputSourceList(filter as CFDictionary, includeAll)?.takeRetainedValue() as? [TISInputSource]) ?? []
     }
 
-    static func diva() -> TISInputSource? { list([kTISPropertyBundleID: Wire.imeBundleID]).first }
+    static func diva(includeAll: Bool = true) -> TISInputSource? {
+        list([kTISPropertyBundleID: Wire.imeBundleID], includeAll: includeAll).first
+    }
+
+    /// At app start no dictation runs, so Diva's source being selected is a
+    /// leftover (the app died during a dictation): switches to the ASCII
+    /// capable layout. Returns that layout's id when it switched.
+    static func leaveDiva() -> String? {
+        guard id(of: TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == Wire.imeBundleID,
+              let layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              TISSelectInputSource(layout) == noErr else { return nil }
+        return id(of: layout)
+    }
 
     static func select(_ sourceID: String) {
         if let s = list([kTISPropertyInputSourceID: sourceID]).first { TISSelectInputSource(s) }
@@ -169,10 +184,7 @@ enum InputSource {
     }
 
     /// Whether macOS lists the source among the enabled ones (read only).
-    private static func enabled() -> Bool {
-        !((TISCreateInputSourceList([kTISPropertyBundleID: Wire.imeBundleID] as CFDictionary, false)?
-            .takeRetainedValue() as? [TISInputSource]) ?? []).isEmpty
-    }
+    private static func enabled() -> Bool { diva(includeAll: false) != nil }
 
     /// Read-only: what the rules call input_source_ready, and why not. Safe to
     /// call as often as needed. It never calls TISEnableInputSource: macOS
@@ -236,7 +248,7 @@ enum InputSource {
                 try FileManager.default.removeItem(at: dir.appendingPathComponent(name))
             } catch CocoaError.fileNoSuchFile {
             } catch {
-                NSLog("Diva: could not remove System Settings' stale input source cache \(name): \(error)")
+                DivaLog.write("app", "could not remove System Settings' stale input source cache \(name): \(error)")
             }
         }
     }
@@ -247,6 +259,9 @@ enum InputSource {
 /// App side of the two local ports. Sends are blocking calls with a timeout,
 /// so they run off the main thread.
 final class IMEPort: @unchecked Sendable {
+    /// Seconds a send may take, and a reply to arrive.
+    private static let sendTimeout: CFTimeInterval = 1.0
+    private static let replyTimeout: CFTimeInterval = 1.0
     private let queue = DispatchQueue(label: "diva.ime.port")
     private var port: CFMessagePort? // must stay alive: a released port is invalidated
     nonisolated(unsafe) private static var onFocusLost: (@MainActor () -> Void)?
@@ -272,7 +287,7 @@ final class IMEPort: @unchecked Sendable {
                 }
                 var reply: Unmanaged<CFData>?
                 let status = CFMessagePortSendRequest(port, command.rawValue, Wire.data(text) as CFData,
-                                                      1.0, 1.0, CFRunLoopMode.defaultMode.rawValue, &reply)
+                                                      Self.sendTimeout, Self.replyTimeout, CFRunLoopMode.defaultMode.rawValue, &reply)
                 guard status == kCFMessagePortSuccess, let reply else { return cont.resume(returning: nil) }
                 cont.resume(returning: String(data: reply.takeRetainedValue() as Data, encoding: .utf8))
             }

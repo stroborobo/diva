@@ -156,6 +156,44 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(fx, [.inputSourceRestored("x"), .quit]); XCTAssertNil(n.dictation)
     }
 
+    func testFocusLeftWhileQuittingQuitsAfterRestoringTheSource() {
+        let (s, _) = run(listening(), [.quit])
+        // committing: the focus loss is ignored, the commit decides
+        XCTAssertTrue(run(s, [.focusLeft]).1.isEmpty)
+        let (n, fx) = run(run(listening(), [.textRecognized(confirmed: "", volatile: "abc", speechHeard: 2)]).0, [.quit])
+        XCTAssertEqual(fx, [.finalRecognitionRequested])
+        XCTAssertEqual(run(n, [.finalTextRecognized(rest: "abc")]).1,
+                       [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .quit])
+    }
+
+    func testFocusLeftWhileListeningAndQuittingNeverStartsADictationAgain() {
+        // quit pressed while starting, then the field never shows: no dictation, quit once
+        let s = run(ready(), [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x"), .quit]).0
+        let (n, fx) = run(s, [.focusLeft])
+        XCTAssertEqual(fx, [.inputSourceRestored("x"), .recognitionDiscarded, .quit])
+        XCTAssertNil(n.dictation)
+    }
+
+    func testNoKeyIsPressedAfterTheCommitWhenTheProfileHasNone() {
+        var p = wow; p.keyAfterCommit = .none
+        let s = run(listening([p]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")]).0
+        XCTAssertEqual(run(s, [.finalTextRecognized(rest: "x")]).1, [.textCommittedIntoField("x"), .inputSourceRestored("de")])
+        // and none without a profile at all
+        let t = run(listening(), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")]).0
+        XCTAssertEqual(run(t, [.finalTextRecognized(rest: "")]).1, [.textCommittedIntoField(""), .inputSourceRestored("de")])
+    }
+
+    func testFinalRestIsWhatTheFinalTextAddsToTheCommittedText() {
+        XCTAssertEqual(finalRest(final: "Hello there", committed: "Hello"), " there")
+        XCTAssertEqual(finalRest(final: "Hello", committed: "Hello"), "")
+        XCTAssertEqual(finalRest(final: "Hello", committed: ""), "Hello")
+    }
+
+    func testFinalRestIsEmptyWhenTheFinalTextDoesNotExtendTheCommittedText() {
+        XCTAssertEqual(finalRest(final: "Jelly there", committed: "Hello"), "")
+        XCTAssertEqual(finalRest(final: "He", committed: "Hello"), "")
+    }
+
     func testQuitIdle() { XCTAssertEqual(run(ready(), [.quit]).1, [.quit]) }
 
     func testAppStartOpensSettingsWhenSomethingMissing() {

@@ -3,7 +3,18 @@
 // method before the input source goes back and Return is pressed).
 import AppKit
 import DivaCore
-import FluidAudio
+
+/// Waits of the shell around macOS and the input method; the log texts quote them.
+private enum Timing {
+    /// How long Diva waits for a freshly started input method to answer, and how often it asks.
+    static let imeStart: Duration = .seconds(3)
+    static let imePing: Duration = .milliseconds(50)
+    /// How long an app switch may take to show in `frontmostApplication`, and how often to look.
+    static let frontmost: Duration = .milliseconds(300)
+    static let frontmostPoll: Duration = .milliseconds(10)
+    /// The field check asks the input method this often within `fieldAttachTimeout`.
+    static let fieldPolls = 10
+}
 
 @MainActor
 final class Controller: ObservableObject {
@@ -17,8 +28,6 @@ final class Controller: ObservableObject {
     private let profilesURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Diva/profiles.json")
     var showSettings: () -> Void = {}
-    /// Set by fieldCheckRequested, started once the switch to Diva is done, so
-    /// the wait counts from the switch and not from the hotkey.
     /// When the last ⇧F12 arrived; the log counts each step from it.
     private var hotkeyAt = ContinuousClock.now
     /// Text committed into the field during this dictation, and when it began:
@@ -42,12 +51,15 @@ final class Controller: ObservableObject {
 
     func start() {
         ime.listen { [weak self] in self?.send(.focusLeft) }
-        if !hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
-            NSLog("Diva: ⇧F12 could not be registered")
-        }
         DivaLog.rotateIfLarge()
+        if let failure = hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
+            log("⇧F12 could not be registered: \(failure)")
+        }
         log("started, version \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")")
         let installFailure = InputSource.install()
+        // A dictation cut short by a dead app (a kill, `make install`) can leave
+        // Diva's source selected, and no dictation of this run owns it.
+        if let id = InputSource.leaveDiva() { log("Diva's input source was still selected; switched back to \(id)") }
         var input = InputSource.status()
         log("input method install: \(installFailure ?? "ok"); source ready: \(input.ready)\(input.failure.map { " (\($0))" } ?? "")")
         if let installFailure, !input.ready { input.failure = installFailure }
@@ -70,7 +82,7 @@ final class Controller: ObservableObject {
         let (next, fx) = reduce(state, event)
         state = next
         if next.profiles != before, profilesError == nil {
-            do { try ProfileFile.save(next.profiles, to: profilesURL) } catch { NSLog("Diva: profiles.json: \(error)") }
+            do { try ProfileFile.save(next.profiles, to: profilesURL) } catch { log("profiles.json not saved: \(error)") }
         }
         for effect in fx {
             if case let .dictationRefused(reason) = effect { log("hotkey refused: \(reason)") }
@@ -81,21 +93,21 @@ final class Controller: ObservableObject {
     private func log(_ message: String) { DivaLog.write("app", message) }
 
     /// The input method must run and answer before Diva switches to it.
-    /// Waits up to 3 s after starting it; returns whether it answers.
+    /// Waits up to `Timing.imeStart` after starting it; returns whether it answers.
     @discardableResult
     private func ensureIME() async -> Bool {
         let start = ContinuousClock.now
         if await ime.send(.ping) == "pong" { return true }
         log("input method not answering (running: \(InputSource.imeRunning)); starting it")
         if let failure = await InputSource.launchIME() { log("starting the input method failed: \(failure)") }
-        while ContinuousClock.now - start < .seconds(3) {
+        while ContinuousClock.now - start < Timing.imeStart {
             if await ime.send(.ping) == "pong" {
                 log("input method answers after \(ms(ContinuousClock.now - start)) ms")
                 return true
             }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: Timing.imePing)
         }
-        log("input method does not answer after 3 s")
+        log("input method does not answer after \(ms(Timing.imeStart)) ms")
         return false
     }
 
@@ -133,18 +145,18 @@ final class Controller: ObservableObject {
         log("reactivate: activating Diva \(sinceHotkey), \(windows.count) of its windows taken off screen meanwhile")
         NSApp.activate()
         let diva = await waitForFrontmost(own)
-        log("reactivate: Diva \(diva ? "frontmost" : "not frontmost after 300 ms") \(sinceHotkey); activating \(id)")
+        log("reactivate: Diva \(diva ? "frontmost" : "not frontmost after \(ms(Timing.frontmost)) ms") \(sinceHotkey); activating \(id)")
         NSApp.yieldActivation(to: target)
         let activated = target.activate()
         let back = await waitForFrontmost(id)
-        log("reactivate: \(id) \(back ? "frontmost again" : "not frontmost after 300 ms") \(sinceHotkey) (activate returned \(activated)), frontmost \(frontmost)")
+        log("reactivate: \(id) \(back ? "frontmost again" : "not frontmost after \(ms(Timing.frontmost)) ms") \(sinceHotkey) (activate returned \(activated)), frontmost \(frontmost)")
     }
 
-    /// Polls every 10 ms, up to 300 ms, until `id` is the frontmost app.
+    /// Polls every `Timing.frontmostPoll`, up to `Timing.frontmost`, until `id` is the frontmost app.
     private func waitForFrontmost(_ id: String?) async -> Bool {
-        for _ in 0..<30 {
+        for _ in 0..<Int(Timing.frontmost / Timing.frontmostPoll) {
             if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: Timing.frontmostPoll)
         }
         return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id
     }
@@ -156,7 +168,7 @@ final class Controller: ObservableObject {
         recheck()
         let profile = state.profile(for: front?.bundleIdentifier)
         log("profile: \(profile.map { "\($0.name), key before \($0.keyBeforeStart.rawValue), key after \($0.keyAfterCommit.rawValue), reactivate \($0.reactivateAfterSwitch.rawValue), language \($0.language ?? "auto")" } ?? "none"); model \(state.model), microphone \(state.microphone), input source ready \(state.inputSourceReady), Accessibility \(state.accessibility)")
-        send(.hotkeyPressed(targetBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+        send(.hotkeyPressed(targetBundleID: front?.bundleIdentifier,
                             activeInputSource: InputSource.current()))
     }
 
@@ -173,62 +185,23 @@ final class Controller: ObservableObject {
         case let .keyPressed(key):
             log("pressing \(key.label) in \(frontmost) \(sinceHotkey), keys held \(Keys.heldModifiers())")
             Keys.press(key)
-        case let .fieldCheckRequested(after):
-            // Comes after the switch and any reactivation.
-            Task {
-                try? await Task.sleep(for: after)
-                let found = await checkField()
-                log("field check \(sinceHotkey): \(found ? "field attached" : "no field"), source \(InputSource.current()), frontmost \(frontmost)")
-                send(.fieldChecked(hasTextField: found))
-            }
-        case .inputSourceSwitchedToDiva:
-            await ensureIME()
-            let begun = await ime.send(.begin)
-            let status = InputSource.selectDiva()
-            log("switched to Diva \(sinceHotkey): begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current()), frontmost \(frontmost)")
-        case let .appReactivationRequested(id, mode):
-            await reactivate(id, mode)
-        case let .listeningStarted(language):
-            committedSoFar = ""
-            dictationStart = Date()
-            dictationLanguage = language
-            do {
-                try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
-                    Task { @MainActor in
-                        self?.send(.textRecognized(confirmed: confirmed, volatile: marked, speechHeard: heard))
-                    }
-                }
-            } catch {
-                NSLog("Diva: recognizer: \(error)")
-                log("recognizer failed to start: \(error)")
-                NSSound(named: "Basso")?.play()
-                send(.focusLeft)
-            }
+        case let .fieldCheckRequested(after): startFieldCheck(after: after)
+        case .inputSourceSwitchedToDiva: await switchToDiva()
+        case let .appReactivationRequested(id, mode): await reactivate(id, mode)
+        case let .listeningStarted(language): await startListening(language: language)
         case .warningTonePlayed: (NSSound(named: "Basso") ?? NSSound(named: "Funk"))?.play()
         case .dictationRefused: break
         case let .textCommittedIntoField(text):
             committedSoFar += text
-            await ime.send(.commit, text)
-        case let .markedTextShown(text): await ime.send(.mark, text)
-        case .finalRecognitionRequested:
-            let committed = state.dictation?.committed ?? ""
-            Task {
-                let (all, summary) = await recognizer.finish()
-                // Text in the field is never taken back: a final text that
-                // doesn't extend what is committed adds nothing.
-                let rest = all.hasPrefix(committed) ? String(all.dropFirst(committed.count)) : ""
-                log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, final decode \(summary.finalDecoded ? "ok" : "failed or too short"), final rest \(rest.count) characters (\(rest.split(separator: " ").count) words)\(all.hasPrefix(committed) ? "" : ", final text does not extend the committed text"))")
-                send(.finalTextRecognized(rest: rest))
-                keepRecording(summary, committed: committedSoFar + rest)
-            }
+            if await ime.send(.commit, text) == nil { log("commit of \(text.count) characters not delivered to the input method") }
+        case let .markedTextShown(text):
+            if await ime.send(.mark, text) == nil { log("marked text of \(text.count) characters not delivered to the input method") }
+        case .finalRecognitionRequested: requestFinalRecognition()
         case let .inputSourceRestored(id):
             log("restoring source \(id) \(sinceHotkey)")
             await ime.send(.end)
             InputSource.select(id)
-        case .recognitionDiscarded:
-            let summary = await recognizer.cancel()
-            log("dictation ended by focus change: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio")
-            keepRecording(summary, committed: committedSoFar)
+        case .recognitionDiscarded: await discardRecognition()
         case .quit:
             hotkey.unregister()
             await recognizer.unload()
@@ -236,11 +209,67 @@ final class Controller: ObservableObject {
         }
     }
 
+    /// Comes after the switch and any reactivation: the reducer emits the
+    /// check last and effects run in order, so this starts only then. The wait
+    /// counts from that point, not from the hotkey.
+    private func startFieldCheck(after: Duration) {
+        Task {
+            try? await Task.sleep(for: after)
+            let found = await checkField()
+            log("field check \(sinceHotkey): \(found ? "field attached" : "no field"), source \(InputSource.current()), frontmost \(frontmost)")
+            send(.fieldChecked(hasTextField: found))
+        }
+    }
+
+    private func switchToDiva() async {
+        await ensureIME()
+        let begun = await ime.send(.begin)
+        let status = InputSource.selectDiva()
+        log("switched to Diva \(sinceHotkey): begin \(begun == nil ? "unanswered" : "ok"), TISSelectInputSource \(status), source now \(InputSource.current()), frontmost \(frontmost)")
+    }
+
+    private func startListening(language: String?) async {
+        committedSoFar = ""
+        dictationStart = Date()
+        dictationLanguage = language
+        do {
+            try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
+                Task { @MainActor in
+                    self?.send(.textRecognized(confirmed: confirmed, volatile: marked, speechHeard: heard))
+                }
+            }
+        } catch {
+            log("recognizer failed to start: \(error)")
+            NSSound(named: "Basso")?.play()
+            send(.focusLeft)
+        }
+    }
+
+    /// The final text minus what is committed already is the rest; the
+    /// recording keeps the committed text this dictation wrote plus that rest.
+    private func requestFinalRecognition() {
+        let committed = committedSoFar
+        Task {
+            let (all, summary) = await recognizer.finish()
+            let rest = finalRest(final: all, committed: committed)
+            let extends = all.hasPrefix(committed)
+            log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, final decode \(summary.finalDecoded ? "ok" : "failed or too short"), final rest \(rest.count) characters (\(rest.split(separator: " ").count) words)\(extends ? "" : ", final text does not extend the committed text")")
+            send(.finalTextRecognized(rest: rest))
+            keepRecording(summary, committed: committed + rest)
+        }
+    }
+
+    private func discardRecognition() async {
+        let summary = await recognizer.cancel()
+        log("dictation ended by focus change: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio")
+        keepRecording(summary, committed: committedSoFar)
+    }
+
     /// has_text_field: Diva has switched to its own input source; macOS
     /// attaches the input method only when a text field has the focus. Waits
     /// up to `fieldAttachTimeout` for that. Works without Accessibility.
     private func checkField() async -> Bool {
-        let polls = 10
+        let polls = Timing.fieldPolls
         let start = ContinuousClock.now
         let target = state.dictation?.targetBundleID
         var replies: [String?] = []

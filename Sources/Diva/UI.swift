@@ -82,9 +82,9 @@ struct SettingsView: View {
             List(s.profiles, id: \.bundleID, selection: $selected) { p in
                 HStack {
                     Text(p.name).frame(width: 160, alignment: .leading)
-                    keyMenu("Taste vorher", bind(p, \.keyBeforeStart))
-                    keyMenu("Taste nachher", bind(p, \.keyAfterCommit))
-                    Picker("Fensterwechsel", selection: reactivation(p)) {
+                    keyMenu("Taste vorher", edit(p, \.keyBeforeStart))
+                    keyMenu("Taste nachher", edit(p, \.keyAfterCommit))
+                    Picker("Fensterwechsel", selection: edit(p, \.reactivateAfterSwitch)) {
                         Text("nie").tag(Reactivation.never)
                         Text("wenn kein Feld").tag(Reactivation.whenNoField)
                         Text("immer").tag(Reactivation.always)
@@ -139,7 +139,8 @@ struct SettingsView: View {
         }.frame(width: 190)
     }
 
-    private func bind(_ p: Profile, _ key: WritableKeyPath<Profile, ProfileKey>) -> Binding<ProfileKey> {
+    /// A binding to one setting of a profile: a change sends the whole profile's settings.
+    private func edit<V>(_ p: Profile, _ key: WritableKeyPath<Profile, V>) -> Binding<V> {
         Binding(get: { p[keyPath: key] }, set: { value in
             var q = p; q[keyPath: key] = value
             controller.send(.changeProfile(bundleID: p.bundleID, keyBeforeStart: q.keyBeforeStart,
@@ -148,21 +149,10 @@ struct SettingsView: View {
         })
     }
 
-    private func reactivation(_ p: Profile) -> Binding<Reactivation> {
-        Binding(get: { p.reactivateAfterSwitch }, set: { value in
-            controller.send(.changeProfile(bundleID: p.bundleID, keyBeforeStart: p.keyBeforeStart,
-                                           keyAfterCommit: p.keyAfterCommit,
-                                           reactivateAfterSwitch: value, language: p.language))
-        })
-    }
-
+    /// The language as the picker has it: "" is automatic.
     private func language(_ p: Profile) -> Binding<String> {
-        Binding(get: { p.language ?? "" }, set: { value in
-            controller.send(.changeProfile(bundleID: p.bundleID, keyBeforeStart: p.keyBeforeStart,
-                                           keyAfterCommit: p.keyAfterCommit,
-                                           reactivateAfterSwitch: p.reactivateAfterSwitch,
-                                           language: value.isEmpty ? nil : value))
-        })
+        let language = edit(p, \.language)
+        return Binding(get: { language.wrappedValue ?? "" }, set: { language.wrappedValue = $0.isEmpty ? nil : $0 })
     }
 }
 

@@ -47,10 +47,17 @@ public struct FieldTracker: Equatable, Sendable {
         target = attachedNow
     }
 
+    /// A dictation ends. What belongs to it goes: the target and the entries of
+    /// clients that detached. The attached client keeps its entry, because the
+    /// next `begin` makes it the target and `fieldApp` reads its app.
     public mutating func end() {
         begun = false
         target = nil
+        apps = apps.filter { $0.key == attachedNow }
+        lastActivate = lastActivate.filter { $0.key == attachedNow }
     }
+
+    public func isAttached(_ client: Int) -> Bool { attachedNow == client }
 
     /// The app of the field this dictation writes to, nil when none: the
     /// answer to has_text_field. A client attached before the dictation and

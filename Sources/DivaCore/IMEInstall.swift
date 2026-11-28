@@ -1,7 +1,9 @@
-// When Diva touches its input method in ~/Library/Input Methods. Every touch
-// risks the user's setup: replacing the files while the input method is
-// enabled, or registering it again, must not undo that it was added in
-// System Settings. So: nothing unless needed, and registration only when
+// The decisions behind Diva's input method install (the file work is in
+// Sources/Diva/System.swift): when to copy it into ~/Library/Input Methods,
+// when to register it, and when System Settings' source list cache is stale.
+// Every touch risks the user's setup: replacing the files while the input
+// method is enabled, or registering it again, must not undo that it was added
+// in System Settings. So: nothing unless needed, and registration only when
 // macOS does not know the source yet.
 import Foundation
 
@@ -12,7 +14,10 @@ public struct BundleVersion: Comparable, Equatable, Sendable {
     public init(_ text: String?) {
         let parsed = (text ?? "").split(separator: ".").map { Int($0) ?? 0 }
         // Early builds used a 14-digit timestamp (20261118225113); that format is older than any real one.
-        parts = (parsed.first ?? 0) > 100_000_000 ? [0] : parsed
+        let components = (parsed.first ?? 0) > 100_000_000 ? [0] : parsed
+        // Trailing zeros carry no value ("3" is "3.0"): dropping them lets the
+        // synthesized == agree with <.
+        parts = Array(components.reversed().drop { $0 == 0 }.reversed())
     }
 
     public static func < (a: BundleVersion, b: BundleVersion) -> Bool {

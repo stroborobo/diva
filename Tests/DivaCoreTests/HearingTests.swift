@@ -2,7 +2,7 @@ import XCTest
 @testable import DivaCore
 
 final class SpeechTests: XCTestCase {
-    private let chunk = Speech.chunk
+    private let chunk = Speech.chunkSamples
 
     /// Rates chunks of value `i` with the given probabilities; returns the
     /// chunk values passed on.
@@ -22,7 +22,7 @@ final class SpeechTests: XCTestCase {
         let (passed, s) = pass([0.9, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.9])
         XCTAssertEqual(passed, [0, 1, 2, 6, 7])
         XCTAssertEqual(s.speechChunks, 2)
-        XCTAssertEqual(s.seconds, 2 * 4096 / 16_000)
+        XCTAssertEqual(s.seconds, 2 * Double(Speech.chunkSamples) / Double(Audio.sampleRate))
     }
 
     func testShortSilencesStayWhole() {
@@ -90,7 +90,7 @@ final class SteadyTests: XCTestCase {
 final class HearingTests: XCTestCase {
     func testNoDecodeIsDueWithoutNewSpeech() {
         var st = Hearing()
-        st.append([Float](repeating: 0.5, count: Speech.chunk * 2))
+        st.append([Float](repeating: 0.5, count: Speech.chunkSamples * 2))
         st.rated(probability: 0.9)
         st.rated(probability: 0.9)
         XCTAssertTrue(st.due)
@@ -98,15 +98,62 @@ final class HearingTests: XCTestCase {
         XCTAssertFalse(st.due)
         // silence past the hangover adds nothing to decode
         for _ in 0..<5 {
-            st.append([Float](repeating: 0, count: Speech.chunk))
+            st.append([Float](repeating: 0, count: Speech.chunkSamples))
             st.rated(probability: 0.05)
         }
         let before = st.segment.count
         for _ in 0..<5 {
-            st.append([Float](repeating: 0, count: Speech.chunk))
+            st.append([Float](repeating: 0, count: Speech.chunkSamples))
             st.rated(probability: 0.05)
         }
         XCTAssertEqual(st.segment.count, before)
-        XCTAssertEqual(st.speech.seconds, 2 * 4096 / 16_000)
+        XCTAssertEqual(st.speech.seconds, 2 * Double(Speech.chunkSamples) / Double(Audio.sampleRate))
+    }
+
+    /// 16 words, 0.4 s long, one every 0.6 s: 9.4 s of speech with a pause after each word.
+    private let words = (0..<16).map { i in Word(text: "w\(i)", start: Double(i) * 0.6, end: Double(i) * 0.6 + 0.4) }
+
+    private func speaking(seconds: Double) -> Hearing {
+        var h = Hearing()
+        h.append([Float](repeating: 0.5, count: Int(seconds * Double(Audio.sampleRate))))
+        while h.nextChunk != nil { h.rated(probability: 0.9) }
+        return h
+    }
+
+    func testDecodedShowsNothingConfirmedInAShortSegment() {
+        var h = speaking(seconds: 3)
+        let out = h.decoded(Array(words.prefix(3)), count: h.segment.count)
+        XCTAssertEqual(out.confirmed, "")
+        // the marked text waits for three agreeing decodes
+        XCTAssertEqual(out.marked, "")
+        _ = h.decoded(Array(words.prefix(3)), count: h.segment.count)
+        XCTAssertEqual(h.decoded(Array(words.prefix(3)), count: h.segment.count).marked, "w0 w1 w2")
+    }
+
+    func testDecodedConfirmsWordsOfALongSegmentOnTheSecondAgreeingDecodeAndDropsTheirAudio() {
+        var h = speaking(seconds: 10.5)
+        let count = h.segment.count
+        XCTAssertEqual(h.decoded(words, count: count).confirmed, "")
+        let out = h.decoded(words, count: count)
+        XCTAssertEqual(out.confirmed, (0..<12).map { "w\($0)" }.joined(separator: " "))
+        XCTAssertLessThan(h.segment.count, count)
+        XCTAssertEqual(h.windowing.windows, 1)
+    }
+
+    func testFinishReturnsTheDecodeWithTheMostWordsAfterTheConfirmedText() {
+        var h = Hearing()
+        XCTAssertEqual(h.finish(decodes: [Array(words.prefix(1)), Array(words.prefix(2))]), "w0 w1")
+        XCTAssertEqual(h.finish(decodes: []), "w0 w1") // nothing decoded: what was marked stays
+    }
+
+    func testFinishAppendsTheRestToWhatWasConfirmed() {
+        var h = speaking(seconds: 10.5)
+        let count = h.segment.count
+        _ = h.decoded(words, count: count)
+        _ = h.decoded(words, count: count)
+        // the decode of the audio after the seam, with more words than the marked text so far
+        let rest = (0..<6).map { Word(text: "x\($0)", start: 5 + Double($0) * 0.5, end: 5.3 + Double($0) * 0.5) }
+        let text = h.finish(decodes: [rest])
+        XCTAssertEqual(text, (0..<12).map { "w\($0)" }.joined(separator: " ") + " x0 x1 x2 x3 x4 x5")
     }
 }

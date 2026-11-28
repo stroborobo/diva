@@ -3,6 +3,12 @@
 // so a replayed recording goes through the same steps as the microphone.
 import Foundation
 
+public enum Audio {
+    /// Samples per second of everything Diva records, rates and decodes (what
+    /// the VAD and the model take).
+    public static let sampleRate = 16_000
+}
+
 /// Which audio reaches the recognizer: speech, plus short silences. A voice
 /// activity detector rates each chunk; the caller feeds its probability back.
 ///
@@ -12,20 +18,19 @@ import Foundation
 /// context kept before a seam is speech, not silence.
 public struct Speech: Equatable, Sendable {
     /// 256 ms at 16 kHz, the chunk FluidAudio's VAD rates.
-    public static let chunk = 4096
+    public static let chunkSamples = 4096
     /// A chunk counts as speech from this probability on (Silero's usual
     /// value; probe/vad).
     public static let threshold: Float = 0.5
     /// Silence chunks kept after speech: the recognizer needs a little
     /// silence to close the last word.
     static let hangover = 2
-    /// Silence chunks kept before speech: a soft onset may rate below the
-    /// threshold.
-    static let preroll = 1
+    // A soft onset may rate below the threshold, so the last silence chunk
+    // past the hangover is kept as preroll (at most one chunk: see `held`).
 
     /// Samples not yet rated.
     private var pending: [Float] = []
-    /// The last silence chunk past the hangover, kept back as preroll.
+    /// The one silence chunk before speech, kept back as preroll.
     private var held: [Float]?
     /// Silence chunks since the last speech chunk; at the start no speech
     /// came before, so leading silence counts as long.
@@ -34,24 +39,24 @@ public struct Speech: Equatable, Sendable {
 
     public init() {}
 
-    public var seconds: Double { Double(speechChunks * Self.chunk) / 16_000 }
+    public var seconds: Double { Double(speechChunks * Self.chunkSamples) / Double(Audio.sampleRate) }
 
     public mutating func append(_ samples: [Float]) { pending += samples }
 
     /// The next chunk to rate, once it is complete.
-    public var nextChunk: [Float]? { pending.count >= Self.chunk ? Array(pending.prefix(Self.chunk)) : nil }
+    public var nextChunk: [Float]? { pending.count >= Self.chunkSamples ? Array(pending.prefix(Self.chunkSamples)) : nil }
 
     /// Rates `nextChunk`; returns the samples to pass on to the recognizer.
     public mutating func rated(probability: Float) -> [Float] {
         guard let chunk = nextChunk else { return [] }
-        pending.removeFirst(Self.chunk)
+        pending.removeFirst(Self.chunkSamples)
         if probability >= Self.threshold {
             defer { held = nil; silence = 0; speechChunks += 1 }
             return (held ?? []) + chunk
         }
         silence += 1
         if silence <= Self.hangover { return chunk }
-        held = Self.preroll > 0 ? chunk : nil
+        held = chunk
         return []
     }
 
@@ -64,7 +69,7 @@ public struct Speech: Equatable, Sendable {
 }
 
 /// The marked text shown changes only when `Steady.agreeing` decodes in a
-/// row agree on the change: a word that one decode hears in noise and the
+/// row agree on the change (spec config `steady_decodes`): a word that one decode hears in noise and the
 /// next loses again never shows.
 struct Steady: Equatable, Sendable {
     static let agreeing = 3
@@ -97,7 +102,14 @@ struct Steady: Equatable, Sendable {
 /// to commit and to show out.
 public struct Hearing: Equatable, Sendable {
     /// Below a third of a second there is nothing worth decoding.
-    public static let minimum = 5_333
+    public static let minimumSamples = 5_333
+    /// At the stop, a segment shorter than 0.1 s is not decoded again.
+    public static let minimumFinalSamples = 1_600
+    /// Silence appended to the last segment at the stop, in seconds: the
+    /// recognizer may drop a last word that ends right at the end of the
+    /// audio, and silence after it lets it close the word. Two lengths give
+    /// two slightly different inputs, in case one decode skips a phrase.
+    public static let trailingSilenceSeconds = [1.0, 1.5]
 
     public private(set) var speech = Speech()
     public private(set) var windowing = Windowing()
@@ -116,13 +128,13 @@ public struct Hearing: Equatable, Sendable {
     public mutating func flush() { segment += speech.flush() }
 
     /// A decode is due only when new speech arrived since the last one.
-    public var due: Bool { segment.count >= Self.minimum && segment.count > decoded }
+    public var due: Bool { segment.count >= Self.minimumSamples && segment.count > decoded }
 
     /// One decode of the first `count` samples of `segment`; returns the
     /// confirmed text and the marked text to show.
     public mutating func decoded(_ words: [Word], count: Int) -> (confirmed: String, marked: String) {
         let before = windowing.confirmed.count
-        let drop = Int(windowing.update(words: words, segmentDuration: Double(count) / 16_000) * 16_000)
+        let drop = Int(windowing.update(words: words, segmentDuration: Double(count) / Double(Audio.sampleRate)) * Double(Audio.sampleRate))
         segment.removeFirst(min(drop, segment.count))
         decoded = max(0, count - drop)
         let newly = windowing.confirmed.dropFirst(before).map(\.text)

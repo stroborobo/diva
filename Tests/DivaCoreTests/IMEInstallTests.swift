@@ -30,6 +30,12 @@ final class IMEInstallTests: XCTestCase {
         XCTAssertTrue(BundleVersion("2.9") < BundleVersion("2.10"))
         XCTAssertFalse(BundleVersion("3") < BundleVersion("3.0"))
     }
+    func testEqualityAgreesWithTheOrder() {
+        XCTAssertEqual(BundleVersion("3"), BundleVersion("3.0"))
+        XCTAssertEqual(BundleVersion("3.0.0"), BundleVersion("3"))
+        XCTAssertNotEqual(BundleVersion("3"), BundleVersion("3.1"))
+        XCTAssertEqual(BundleVersion(nil), BundleVersion("0"))
+    }
 
     // The bytes around an entry as they appear in the real cache (strings(1) of the stale one).
     private func cache(_ entries: [(id: String, path: String)]) -> Data {

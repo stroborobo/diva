@@ -26,8 +26,6 @@ actor Recognizer {
         AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3))
     }
 
-    nonisolated static var languages: [Language] { Language.allCases }
-
     /// Downloads the model first when it isn't on the Mac; the warm-up
     /// compiles the CoreML graph so the first dictation is not slow.
     func load() async throws {
@@ -37,7 +35,7 @@ actor Recognizer {
         self.models = models
         asr = manager
         vad = try await VadManager()
-        _ = try await decode([Float](repeating: 0, count: 16000))
+        _ = try await decode([Float](repeating: 0, count: Audio.sampleRate))
     }
 
     func unload() async {
@@ -55,6 +53,14 @@ actor Recognizer {
             Word(text: $0.word, start: $0.startTime, end: $0.endTime)
         }
     }
+
+    /// Frames per microphone tap callback.
+    private static let tapBufferFrames: AVAudioFrameCount = 4096
+    /// Pause of the decode loop when no decode is due.
+    private static let idlePause: Duration = .milliseconds(40)
+    /// Waited at the stop: the tap hands over audio in blocks of about 0.1 s,
+    /// so the words said right before the stop are in the buffer after it.
+    private static let drainPause: Duration = .milliseconds(200)
 
     /// `onText(confirmed, marked, speechHeard)` is called on every new recognition; the
     /// marked text starts with the space that joins it to the confirmed text.
@@ -74,7 +80,7 @@ actor Recognizer {
         guard format.sampleRate > 0 else { throw ASRError.invalidAudioData }
         let converter = AudioConverter()
         let buffer = self.buffer
-        node.installTap(onBus: 0, bufferSize: 4096, format: format) { pcm, _ in
+        node.installTap(onBus: 0, bufferSize: Self.tapBufferFrames, format: format) { pcm, _ in
             if let samples = try? converter.resampleBuffer(pcm) { buffer.append(samples) }
         }
         engine.prepare()
@@ -85,7 +91,7 @@ actor Recognizer {
             while !Task.isCancelled, let self {
                 await self.hear()
                 guard await self.hearing.due else {
-                    try? await Task.sleep(for: .milliseconds(40))
+                    try? await Task.sleep(for: Self.idlePause)
                     continue
                 }
                 if let text = await self.step(), !Task.isCancelled {
@@ -120,7 +126,7 @@ actor Recognizer {
         guard let words = try? await decode(samples) else { return nil }
         let text = hearing.decoded(words, count: samples.count)
         if results.last.map({ $0.confirmed != text.confirmed || $0.marked != text.marked }) ?? true {
-            results.append(.init(audioSeconds: Double(buffer.total) / 16_000, confirmed: text.confirmed, marked: text.marked))
+            results.append(.init(audioSeconds: Double(buffer.total) / Double(Audio.sampleRate), confirmed: text.confirmed, marked: text.marked))
         }
         return text
     }
@@ -136,15 +142,13 @@ actor Recognizer {
     }
 
     private func summary(finalDecoded: Bool) -> Summary {
-        Summary(windows: hearing.windowing.windows, audioSeconds: Double(buffer.total) / 16_000,
+        Summary(windows: hearing.windowing.windows, audioSeconds: Double(buffer.total) / Double(Audio.sampleRate),
                 finalDecoded: finalDecoded, audio: buffer.everything(), results: results)
     }
 
     /// Stops the microphone and returns everything recognized in this dictation.
     func finish() async -> (text: String, summary: Summary) {
-        // The tap hands over audio in blocks of about 0.1 s: wait for the last
-        // one, so the words said right before the stop are in the buffer.
-        try? await Task.sleep(for: .milliseconds(200))
+        try? await Task.sleep(for: Self.drainPause)
         stopMicrophone()
         loop?.cancel()
         await loop?.value
@@ -153,7 +157,7 @@ actor Recognizer {
         hearing.flush()
         let samples = hearing.segment
         var decodes: [[Word]] = []
-        if samples.count >= 1_600 {
+        if samples.count >= Hearing.minimumFinalSamples {
             for silence in Self.trailingSilence {
                 if let words = try? await decode(samples + silence) { decodes.append(words) }
             }
@@ -161,14 +165,13 @@ actor Recognizer {
         }
         let decoded = !decodes.isEmpty
         let (c, m) = hearing.windowing.text
-        results.append(.init(audioSeconds: Double(buffer.total) / 16_000, confirmed: c, marked: m + " (final)"))
+        results.append(.init(audioSeconds: Double(buffer.total) / Double(Audio.sampleRate), confirmed: c, marked: m + " (final)"))
         return (c + m, summary(finalDecoded: decoded))
     }
 
-    /// The recognizer may drop a last word that ends right at the end of the
-    /// audio; silence after it lets it close the word. Two lengths give two
-    /// slightly different inputs, in case one decode skips a phrase.
-    static let trailingSilence = [16_000, 24_000].map { [Float](repeating: 0, count: $0) }
+    static let trailingSilence = Hearing.trailingSilenceSeconds.map {
+        [Float](repeating: 0, count: Int($0 * Double(Audio.sampleRate)))
+    }
 
     /// Stops without a final recognition; returns what was heard, for the recording.
     @discardableResult

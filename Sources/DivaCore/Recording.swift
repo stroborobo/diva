@@ -23,15 +23,18 @@ public enum Recording {
     }
 
     /// "2026-11-19 101530", the file name without extension.
-    public static func stem(_ date: Date) -> String {
+    public static func stem(_ date: Date) -> String { stemFormat.string(from: date) }
+
+    // DateFormatter is expensive to make; formatting from it is thread safe.
+    private nonisolated(unsafe) static let stemFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HHmmss"
-        return f.string(from: date)
-    }
+        return f
+    }()
 
     /// 16-bit mono PCM WAV.
-    public static func wav(_ samples: [Float], sampleRate: Int = 16_000) -> Data {
+    public static func wav(_ samples: [Float], sampleRate: Int = Audio.sampleRate) -> Data {
         var d = Data()
         func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
         func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }

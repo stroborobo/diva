@@ -15,8 +15,6 @@ public struct Word: Equatable, Sendable {
 
 public struct Confirmation: Equatable, Sendable {
     public var words: [Word]
-    /// Seconds into the segment after which audio is kept.
-    public var cutTime: Double
 }
 
 public enum Segmenter {
@@ -34,7 +32,7 @@ public enum Segmenter {
         // Cut in a pause when there is one, so the next decode doesn't start inside a word.
         let cut = stable.indices.last { words[$0 + 1 < words.count ? $0 + 1 : $0].start - words[$0].end >= pause }
             ?? fallback
-        return Confirmation(words: Array(stable[...cut]), cutTime: stable[cut].end)
+        return Confirmation(words: Array(stable[...cut]))
     }
 
     public static func join(_ words: [Word]) -> String { words.map(\.text).joined(separator: " ") }
@@ -102,13 +100,8 @@ public struct Windowing: Equatable, Sendable {
         let rest = Array(new.dropFirst(n))
         confirmed += new.prefix(n)
         volatile = rest
-        // The seam lies halfway to the next word: the recognizer's end times
-        // are early, so a seam at the end lets the next decode hear the last
-        // word again. The next word is the earlier of both decodes', so one
-        // decode that skipped a word cannot put the seam past it.
         let lastEnd = new[n - 1].end
-        let next = [new, before].compactMap { $0.count > n ? $0[n].start : nil }.min()
-        let seam = next.map { max(lastEnd, (lastEnd + $0) / 2) } ?? lastEnd
+        let seam = Self.seam(after: n, new: new, before: before)
         let drop = max(0, seam - Self.context)
         contextSeconds = seam - drop
         confirmedEnd = lastEnd - drop
@@ -117,6 +110,17 @@ public struct Windowing: Equatable, Sendable {
         seamWord = rest.first
         windows += 1
         return drop
+    }
+
+    /// Where the segment is cut after its first `n` words were confirmed. The
+    /// seam lies halfway to the next word: the recognizer's end times are
+    /// early, so a seam at the end lets the next decode hear the last word
+    /// again. The next word is the earlier of both decodes', so one decode
+    /// that skipped a word cannot put the seam past it.
+    private static func seam(after n: Int, new: [Word], before: [Word]) -> Double {
+        let lastEnd = new[n - 1].end
+        let next = [new, before].compactMap { $0.count > n ? $0[n].start : nil }.min()
+        return next.map { max(lastEnd, (lastEnd + $0) / 2) } ?? lastEnd
     }
 
     /// The last decodes, of all audio left at the stop: the one with the most

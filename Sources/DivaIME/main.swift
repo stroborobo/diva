@@ -14,6 +14,8 @@ final class Session {
     nonisolated(unsafe) static var dictating = false
     /// A write was refused in this dictation; reported once.
     nonisolated(unsafe) static var refused = false
+    /// Runs while a dictation does: ends it when the app is gone (see AppWatch).
+    nonisolated(unsafe) static var watchdog: DispatchSourceTimer?
     static var target: DivaIMEController? { tracker.target.flatMap { controllers[$0] } }
 }
 
@@ -25,9 +27,50 @@ func clientID(_ sender: Any!) -> String {
     (sender as? IMKTextInput)?.bundleIdentifier() ?? "?"
 }
 
+/// How long a send to the app may block the input method.
+let sendTimeout: CFTimeInterval = 0.5
+
+func appPortExists() -> Bool {
+    CFMessagePortCreateRemote(nil, Wire.appPort as CFString) != nil
+}
+
 func sendToApp(_ id: Wire.ToApp) {
-    guard let port = CFMessagePortCreateRemote(nil, Wire.appPort as CFString) else { return }
-    CFMessagePortSendRequest(port, id.rawValue, nil, 0.5, 0, nil, nil)
+    guard let port = CFMessagePortCreateRemote(nil, Wire.appPort as CFString) else {
+        log("\(id) not sent: the app's port \(Wire.appPort) is gone")
+        return
+    }
+    let status = CFMessagePortSendRequest(port, id.rawValue, nil, sendTimeout, 0, nil, nil)
+    if status != kCFMessagePortSuccess { log("\(id) not sent: status \(status)") }
+}
+
+/// A dictation begins: keys stay out of the field until `endDictation`.
+@MainActor func beginDictation() {
+    Session.dictating = true
+    Session.refused = false
+    Session.tracker.begin()
+    var watch = AppWatch()
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.schedule(deadline: .now() + AppWatch.interval, repeating: AppWatch.interval)
+    timer.setEventHandler {
+        guard watch.observe(appAlive: appPortExists()) else { return }
+        MainActor.assumeIsolated {
+            log("the app is gone: ending the dictation")
+            endDictation()
+        }
+    }
+    Session.watchdog?.cancel()
+    Session.watchdog = timer
+    timer.resume()
+}
+
+/// The dictation is over, by the app or because the app is gone.
+@MainActor func endDictation() {
+    Session.watchdog?.cancel()
+    Session.watchdog = nil
+    Session.dictating = false
+    Session.tracker.end()
+    // Controllers of fields that are not attached any more are not needed.
+    Session.controllers = Session.controllers.filter { Session.tracker.isAttached($0.key) }
 }
 
 @objc(DivaIMEController)
@@ -54,6 +97,9 @@ final class DivaIMEController: IMKInputController {
     override func deactivateServer(_ sender: Any!) {
         super.deactivateServer(sender)
         Session.tracker.deactivate(id)
+        // A late show or commit may still go to the dictation's field, so its
+        // controller stays until the dictation ends.
+        if Session.tracker.target != id { Session.controllers[id] = nil }
         log("detached from \(clientID(sender))")
         focusMayBeLost()
     }
@@ -126,13 +172,10 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
     MainActor.assumeIsolated {
         switch Wire.ToIME(rawValue: msgid) {
         case .begin:
-            Session.dictating = true
-            Session.refused = false
-            Session.tracker.begin()
+            beginDictation()
             log("begin; field already attached: \(Session.tracker.fieldApp ?? "none")")
         case .end:
-            Session.dictating = false
-            Session.tracker.end()
+            endDictation()
             log("end")
         case .mark: Session.target?.show(text)
         case .commit: Session.target?.commit(text)

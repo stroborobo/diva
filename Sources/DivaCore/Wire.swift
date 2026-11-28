@@ -26,3 +26,25 @@ public enum Wire {
 
     public static func data(_ s: String) -> Data { Data(s.utf8) }
 }
+
+/// The input method's guard against a dead app. While a dictation runs it
+/// swallows every key, so it must not stay in that state when Diva is gone
+/// (killed, crashed, replaced by `make install`). It looks for the app's port
+/// at an interval and gives up after a few misses in a row; one miss may be
+/// a restart in progress.
+public struct AppWatch: Equatable, Sendable {
+    /// Seconds between two looks at the app's port.
+    public static let interval = 1.0
+    /// Misses in a row after which the dictation ends.
+    public static let missesToEnd = 2
+
+    private var misses = 0
+
+    public init() {}
+
+    /// One look; true when the dictation has to end now.
+    public mutating func observe(appAlive: Bool) -> Bool {
+        misses = appAlive ? 0 : misses + 1
+        return misses >= Self.missesToEnd
+    }
+}
