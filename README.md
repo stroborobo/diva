@@ -59,6 +59,7 @@ the focused field. Built from spec 0.1.1, source commit
 make test      # rules and profile file (swift test)
 make install   # build, sign with "Apple Development", copy to /Applications, open
 make uninstall # remove the app and the input method
+make check     # fail when Sources/DivaCore imports anything but Foundation (it stays pure)
 make clean     # remove every build product
 make check-input-source  # headless: does System Settings' "add input source" sheet list Diva with a name (probe/nameless-row)
 make check-recognition   # headless: German `say` speech through the windowing with the real model (model must be on disk)

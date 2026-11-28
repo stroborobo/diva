@@ -13,10 +13,21 @@ IDENTITY ?= Apple Development
 # replace the first one's input method.
 BUILD := $(shell date +%y%m%d.%H%M)
 
-.PHONY: build test install uninstall clean check-input-source check-recognition replay
+.PHONY: build test check install uninstall clean check-input-source check-recognition replay
 
 test:
 	swift test
+
+# DivaCore is the pure part (rules, windowing, profile file, wire format): it
+# imports Foundation only, which it uses for strings, dates, JSON and files.
+# Anything else (AppKit, SwiftUI, AVFoundation, Carbon, InputMethodKit,
+# FluidAudio, ...) belongs to Sources/Diva or Sources/DivaIME. An allowlist,
+# so a new platform framework fails here without being named first.
+check:
+	@bad=$$(grep -rnE '^[[:space:]]*(@[A-Za-z]+[[:space:]]+)*(public |internal )?import [A-Za-z_]+' Sources/DivaCore \
+		| grep -vE 'import Foundation$$'); \
+	if [ -n "$$bad" ]; then echo "Sources/DivaCore must stay pure (Foundation only), found:"; echo "$$bad"; exit 1; fi
+	@echo "check ok"
 
 build:
 	swift build -c release
