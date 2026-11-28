@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.1.0
+-- version: 0.1.1
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -29,9 +29,10 @@
 --   - Cancelling inside Diva: editing, deleting or not sending the text is
 --     the job of the app with the text field
 --   - Checking whether the hotkey is taken by another app
--- Source: event model in "Diva/Spec/Event Model" (Braindump vault) and
---   the spike in ime-spike/ of this repo; hints only, this file is
---   complete without them.
+-- Source: an event model kept outside this repo and the spike in
+--   probe/ime-spike/ of this repo; hints only, this file is complete
+--   without them. What 0.1.1 changes is listed in
+--   "Diva - Review 0.1.1.md" next to this file.
 -- Purpose: I dictate into any text field on the Mac; the text appears
 --   live in the field and corrects itself there, fast enough for chat in
 --   a game.
