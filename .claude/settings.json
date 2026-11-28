@@ -8,6 +8,7 @@
     }
   },
   "enabledPlugins": {
-    "build@stroborobo": true
+    "build@stroborobo": true,
+    "swift-lsp@claude-plugins-official": true
   }
 }
