@@ -144,7 +144,7 @@ enum InputSource {
 
     /// Starts the installed input method in the background (it has no window).
     /// macOS would start it on the first switch to Diva's source, but that
-    /// launch failed on Bo's Mac (imklaunchagent: LaunchInputMethod() -50) and
+    /// launch failed on the author's Mac (imklaunchagent: LaunchInputMethod() -50) and
     /// is slow on a cold start; a running input method is found at once.
     static func launchIME() async -> String? {
         let config = NSWorkspace.OpenConfiguration()

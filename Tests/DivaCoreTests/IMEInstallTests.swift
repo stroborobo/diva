@@ -40,7 +40,7 @@ final class IMEInstallTests: XCTestCase {
     private let ime = "/Users/u/Library/Input Methods/DivaIME.app"
 
     func testSettingsCacheWithoutDivaIsStale() {
-        // the case found on Bo's Mac: only the removed spike, no Diva
+        // a cache that lists only the removed spike, no Diva
         let stale = cache([("de.stroborobo.inputmethod.DivaSpike", "/Users/u/Library/Input Methods/DivaSpike.app")])
         XCTAssertTrue(settingsCacheIsStale(stale, imeBundlePath: ime))
     }

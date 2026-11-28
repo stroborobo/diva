@@ -8,10 +8,12 @@ DEST := /Applications/Diva.app
 # ad-hoc one changes with every build and macOS would ask again.
 IDENTITY ?= Apple Development
 # Every build is newer than the one before, so Diva replaces an older input method.
-# (dot-separated integers, small: macOS reads CFBundleVersion as such)
+# (dot-separated integers, small: macOS reads CFBundleVersion as such.) Two
+# builds in the same minute share a build number, so the second one does not
+# replace the first one's input method.
 BUILD := $(shell date +%y%m%d.%H%M)
 
-.PHONY: build test install uninstall check-input-source check-recognition replay
+.PHONY: build test install uninstall clean check-input-source check-recognition replay
 
 test:
 	swift test
@@ -22,7 +24,7 @@ build:
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(IME)/Contents/MacOS $(IME)/Contents/Resources
 	cp .build/release/Diva $(APP)/Contents/MacOS/Diva
 	sed 's/__BUILD__/$(BUILD)/' Resources/Diva-Info.plist > $(APP)/Contents/Info.plist
-	-cp -R .build/release/*.bundle $(APP)/Contents/Resources/
+	cp -R .build/release/*.bundle $(APP)/Contents/Resources/
 	cp .build/release/DivaIME $(IME)/Contents/MacOS/DivaIME
 	sed 's/__BUILD__/$(BUILD)/' Resources/DivaIME-Info.plist > $(IME)/Contents/Info.plist
 	cp -R Resources/en.lproj Resources/de.lproj $(IME)/Contents/Resources/
@@ -43,6 +45,12 @@ uninstall:
 	-pkill -x Diva
 	-pkill -x DivaIME
 	rm -rf "$(DEST)" "$(HOME)/Library/Input Methods/DivaIME.app"
+
+# Build products and generated output only; probe sources stay.
+clean:
+	rm -rf .build build probe/windowed/.build probe/vad/.build probe/sliding-window/.build \
+		probe/ime-spike/.build probe/ime-spike/build asr-bench/.build \
+		$(SPEECH).aiff
 
 # Headless check of System Settings' "add input source" sheet: renders its rows
 # off screen, sandboxed, from a copy of the keyboard pane's own input source

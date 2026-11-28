@@ -74,7 +74,7 @@ final class FieldTrackerTests: XCTestCase {
 }
 
 /// The IME events of Diva.log, 19 Nov 17:40:35–17:40:48: a dictation in WoW,
-/// then Bo switched to the Claude app. WoW never deactivated its client; the
+/// then the user switched to the Claude app. WoW never deactivated its client; the
 /// Claude app's client attaching was the only sign. The checks run as the
 /// input method runs them, `toggleWindow + 0.01` after each event.
 final class FieldTrackerReplayTests: XCTestCase {

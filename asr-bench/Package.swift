@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 // Live side-by-side comparison of speech recognizers for Diva: one microphone,
-// four engines, every text version logged. See README.md next to this file.
+// five engines, every text version logged. See README.md next to this file.
 import PackageDescription
 
 let package = Package(

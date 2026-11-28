@@ -18,7 +18,7 @@ struct Options {
     var prompt: String?
     var boost: Float?
     var engines = ["nemotron", "parakeet", "whisper", "apple"]
-    var lang = Lang.en // in game Bo dictates English
+    var lang = Lang.en // in game the author dictates English
     var out = "testdata/asr-bench"
 
     static func parse(_ args: [String]) throws -> Options {

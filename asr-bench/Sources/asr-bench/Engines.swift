@@ -28,8 +28,8 @@ protocol Engine: Actor {
 // MARK: - Re-decode: run a whole-utterance model again and again
 
 /// Runs `decode` over everything said so far as often as it keeps up, so the
-/// text can change anywhere while speaking: the mid-speech correction Bo
-/// asked for, with the same model. Chat lines are short; past the model's
+/// text can change anywhere while speaking: the mid-speech correction the author
+/// wanted, with the same model. Chat lines are short; past the model's
 /// window (Parakeet 15 s, Whisper 30 s) the decoders chunk on their own.
 actor Redecoder: Engine {
     nonisolated let name: String

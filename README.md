@@ -3,7 +3,21 @@
 Dictation for the Mac with live text that keeps correcting itself while
 you speak, and vocabulary per app (first use case: World of Warcraft,
 through the Bo_Diva addon in
-[wow-addons](https://github.com/stroborobo/wow-addons)).
+[wow-addons](https://github.com/stroborobo/wow-addons)). Telekin, the
+author's controller app, sends the hotkey; the `Bo_Diva` add-on is the
+World of Warcraft side that works with it.
+
+## Requirements
+
+- macOS 26 or later, and Xcode (the system's, for the Apple SDK; `swift`
+  builds everything, there is no other toolchain).
+- A signing identity for `make install` (default `Apple Development`): a
+  stable signature keeps the microphone permission across rebuilds.
+  `IDENTITY=-` signs ad hoc; it builds and runs, but macOS asks for the
+  microphone and Accessibility again after every build.
+- The interface is German only.
+- The speech model (Parakeet TDT 0.6B v3, a few hundred MB) downloads on first
+  use from the settings window; nothing is recognized before.
 
 ## asr-bench
 
@@ -21,26 +35,43 @@ Engines: `parakeet`, `nemotron`, `whisper`, `apple`, `dictation`. Options:
 `--lang en|de`, `--words FILE` (`term: alias, ...`), `--prompt TEXT`
 (Whisper), `--boost N` (Nemotron), `--out DIR` (default
 `testdata/asr-bench`, gitignored). Build with the system toolchain, not
-under `direnv exec`.
+under `direnv exec`. The other engines' model licenses (their own, not
+Diva's; Diva runs only Parakeet): Whisper large-v3-turbo, MIT (OpenAI;
+from memory, not checked again); Nemotron 3.5 streaming (FluidInference's
+Core ML port): the model card tags `openmdw-1.1` but its text names NVIDIA's
+evaluation license, so treat it as non-commercial until that is settled;
+`apple` and `dictation` are macOS's own engines, no download.
 
-## ime-spike
+## probe/ime-spike
 
 Experiment: an input method that replaces its marked text on its own
-timer, the way live dictation would. `make -C ime-spike install`, then add
+timer, the way live dictation would. `make -C probe/ime-spike install`, then add
 "Diva Spike" under System Settings → Keyboard → Input Sources and press
 `d` in a text field while it is active.
 
 ## Diva
 
 Menu bar app with a thin input method inside; dictation with live text in
-the focused field. Built from spec 0.1.0, source commit
-`8e193b26bca696cec7b0ae1f1381ded96ad048e2` (`spec/SOURCE.md`).
+the focused field. Built from spec 0.1.1, source commit
+`d68d311c8e0f103f06af75d1cf4b6828a52287c8` (`spec/SOURCE.md`).
 
 ```sh
 make test      # rules and profile file (swift test)
 make install   # build, sign with "Apple Development", copy to /Applications, open
 make uninstall # remove the app and the input method
+make clean     # remove every build product
+make check-input-source  # headless: does System Settings' "add input source" sheet list Diva with a name (probe/nameless-row)
+make check-recognition   # headless: German `say` speech through the windowing with the real model (model must be on disk)
+make replay REC="<recording>.wav"  # replay a kept recording through the same windowing
 ```
+
+Every dictation is kept as audio and text under
+`~/Library/Application Support/Diva/Recordings/` and is never deleted
+automatically (turn it off: `defaults write de.stroborobo.Diva keepRecordings -bool false`).
+
+- `probe/`: experiments and checks; `probe/README.md` says what each showed.
+- `spec/`: the spec snapshot this was built from; never edited here.
+- `reports/`: one report per build run.
 
 Layout: `Sources/DivaCore` (the spec's rules as one pure function, the
 profile file, the wire format), `Sources/Diva` (menu bar app, recognizer,
@@ -49,9 +80,9 @@ settings), `Sources/DivaIME` (input method). Diva copies `DivaIME.app` to
 
 ## Status
 
-Spec 0.1.0 built; see the newest file in `reports/` for what was tried and
+Spec 0.1.1 built; see the newest file in `reports/` for what was tried and
 what is still to check by hand (World of Warcraft with Telekin).
-`asr-bench` and `ime-spike` are the experiments that led to it.
+`asr-bench` and `probe/ime-spike` are the experiments that led to it.
 
 ## Entscheidungen
 
