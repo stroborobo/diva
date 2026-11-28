@@ -35,6 +35,8 @@ final class Controller: ObservableObject {
     private var committedSoFar = ""
     private var dictationStart = Date()
     private var dictationLanguage: String?
+    /// Marked text goes out on every decode: a down input method logs once.
+    private var markFailures = FirstFailureOnly()
 
     init() {
         var profiles: [Profile] = []
@@ -50,8 +52,8 @@ final class Controller: ObservableObject {
     }
 
     func start() {
-        ime.listen { [weak self] in self?.send(.focusLeft) }
         DivaLog.rotateIfLarge()
+        ime.listen { [weak self] in self?.send(.focusLeft) }
         if let failure = hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
             log("⇧F12 could not be registered: \(failure)")
         }
@@ -63,7 +65,11 @@ final class Controller: ObservableObject {
         var input = InputSource.status()
         log("input method install: \(installFailure ?? "ok"); source ready: \(input.ready)\(input.failure.map { " (\($0))" } ?? "")")
         if let installFailure, !input.ready { input.failure = installFailure }
-        Task { await ensureIME() }
+        // A dictation of an earlier run may still be open in the input method
+        // (the app restarted faster than its watchdog looks): end it.
+        Task {
+            if await ensureIME(), await ime.send(.end) == nil { log("input method did not take the end of a leftover dictation") }
+        }
         send(.appStarted(modelOnDisk: Recognizer.modelOnDisk(), microphone: Permissions.microphone(),
                          accessibility: Permissions.accessibility(), inputSourceReady: input.ready,
                          inputSourceFailure: input.failure))
@@ -195,7 +201,8 @@ final class Controller: ObservableObject {
             committedSoFar += text
             if await ime.send(.commit, text) == nil { log("commit of \(text.count) characters not delivered to the input method") }
         case let .markedTextShown(text):
-            if await ime.send(.mark, text) == nil { log("marked text of \(text.count) characters not delivered to the input method") }
+            let failed = await ime.send(.mark, text) == nil
+            if markFailures.shouldLog(failed: failed) { log("marked text of \(text.count) characters not delivered to the input method (further failures are not logged until one is delivered)") }
         case .finalRecognitionRequested: requestFinalRecognition()
         case let .inputSourceRestored(id):
             log("restoring source \(id) \(sinceHotkey)")
@@ -232,6 +239,7 @@ final class Controller: ObservableObject {
         committedSoFar = ""
         dictationStart = Date()
         dictationLanguage = language
+        markFailures = FirstFailureOnly()
         do {
             try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
                 Task { @MainActor in

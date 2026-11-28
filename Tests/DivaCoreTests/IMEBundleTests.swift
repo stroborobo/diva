@@ -27,6 +27,16 @@ final class IMEBundleTests: XCTestCase {
             .contains("date +%y%m%d.%H%M"))
     }
 
+    /// Both bundles carry the version of the spec snapshot (its `-- version:` line).
+    func testBundleVersionsEqualTheSpecsVersion() throws {
+        let spec = try String(contentsOf: root.appendingPathComponent("spec/files/Diva - Spec.allium"), encoding: .utf8)
+        let line = try XCTUnwrap(spec.split(separator: "\n").first { $0.hasPrefix("-- version:") })
+        let version = line.dropFirst("-- version:".count).trimmingCharacters(in: .whitespaces)
+        for path in ["Resources/Diva-Info.plist", "Resources/DivaIME-Info.plist"] {
+            XCTAssertEqual(try plist(path)["CFBundleShortVersionString"] as? String, version, path)
+        }
+    }
+
     func testLocalizedNamesExist() throws {
         for lang in ["en", "de"] {
             let text = try String(contentsOf: root.appendingPathComponent("Resources/\(lang).lproj/InfoPlist.strings"),

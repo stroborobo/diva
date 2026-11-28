@@ -50,3 +50,17 @@ public enum DivaLog {
         return f
     }()
 }
+
+/// Logs the first failure of a series and stays quiet until a success ends
+/// it: a service that is down would otherwise write a line per call.
+public struct FirstFailureOnly: Equatable, Sendable {
+    private var down = false
+
+    public init() {}
+
+    /// Feed every result; true when this one is worth a log line.
+    public mutating func shouldLog(failed: Bool) -> Bool {
+        defer { down = failed }
+        return failed && !down
+    }
+}

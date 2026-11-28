@@ -34,10 +34,10 @@ python3 asr-bench/score.py asr-bench/refs.txt <all-engine log.jsonl> <log.jsonl>
 Engines: `parakeet`, `nemotron`, `whisper`, `apple`, `dictation`. Options:
 `--lang en|de`, `--words FILE` (`term: alias, ...`), `--prompt TEXT`
 (Whisper), `--boost N` (Nemotron), `--out DIR` (default
-`testdata/asr-bench`, gitignored). Build with the system toolchain, not
-under `direnv exec`. The other engines' model licenses (their own, not
-Diva's; Diva runs only Parakeet): Whisper large-v3-turbo, MIT (OpenAI;
-from memory, not checked again); Nemotron 3.5 streaming (FluidInference's
+`testdata/asr-bench`, gitignored). The other engines' model licenses (their own, not
+Diva's; Diva runs only Parakeet): Whisper large-v3-turbo, MIT (license tag of
+[openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo);
+the Core ML conversion WhisperKit downloads was not checked separately); Nemotron 3.5 streaming (FluidInference's
 Core ML port): the model card tags `openmdw-1.1` but its text names NVIDIA's
 evaluation license, so treat it as non-commercial until that is settled;
 `apple` and `dictation` are macOS's own engines, no download.

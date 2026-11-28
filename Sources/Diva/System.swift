@@ -136,9 +136,16 @@ enum InputSource {
     /// leftover (the app died during a dictation): switches to the ASCII
     /// capable layout. Returns that layout's id when it switched.
     static func leaveDiva() -> String? {
-        guard id(of: TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == Wire.imeBundleID,
-              let layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
-              TISSelectInputSource(layout) == noErr else { return nil }
+        guard id(of: TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == Wire.imeBundleID else { return nil }
+        guard let layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else {
+            DivaLog.write("app", "Diva's input source is selected and no ASCII capable layout was found to switch to")
+            return nil
+        }
+        let status = TISSelectInputSource(layout)
+        guard status == noErr else {
+            DivaLog.write("app", "switching from Diva's input source to \(id(of: layout)) failed: TISSelectInputSource \(status)")
+            return nil
+        }
         return id(of: layout)
     }
 
@@ -275,7 +282,11 @@ final class IMEPort: @unchecked Sendable {
             return nil
         }
         port = CFMessagePortCreateLocal(nil, Wire.appPort as CFString, callback, nil, nil)
-        if let port { CFMessagePortSetDispatchQueue(port, .main) }
+        guard let port else {
+            DivaLog.write("app", "port \(Wire.appPort) could not be created (name taken?): the input method cannot reach the app")
+            return
+        }
+        CFMessagePortSetDispatchQueue(port, .main)
     }
 
     @discardableResult
