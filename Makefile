@@ -46,14 +46,23 @@ build:
 	codesign --force --sign "$(IDENTITY)" $(APP)
 	codesign --verify --strict $(APP)
 
+# Quits a running Diva the normal way: SIGTERM is treated like Quit (a running
+# dictation is committed first). Waits until it has quit; only after 10 s is it
+# ended hard.
+define QUIT_DIVA
+-pkill -TERM -x Diva
+@i=0; while pgrep -x Diva >/dev/null && [ $$i -lt 100 ]; do sleep 0.1; i=$$((i+1)); done; \
+if pgrep -x Diva >/dev/null; then echo "Diva still running after 10 s: ending it hard"; pkill -9 -x Diva; fi
+endef
+
 install: build
-	-pkill -x Diva
+	$(QUIT_DIVA)
 	rm -rf "$(DEST)"
 	cp -R $(APP) "$(DEST)"
 	open "$(DEST)"
 
 uninstall:
-	-pkill -x Diva
+	$(QUIT_DIVA)
 	-pkill -x DivaIME
 	rm -rf "$(DEST)" "$(HOME)/Library/Input Methods/DivaIME.app"
 
