@@ -11,7 +11,7 @@ agent: claude/claude-sonnet-5-5
 
 # Result
 
-Saying "Diva, translate to French" first in a dictation translates it; "Diva, always translate to French" sets a mode for the app, "Diva, translation on" switches the app to keyword mode ("Spanish, …"), "Diva, translation off" ends the mode. Built from spec 0.3.0, commit `{h}`.
+Saying "Diva, translate to French" first in a dictation translates it; "Diva, always translate to French" sets a mode for the app, "Diva, translation on" switches the app to keyword mode ("Spanish, …"), "Diva, translation off" ends the mode. Built from spec 0.3.0, commit `e866d94`.
 
 `make test` (136 tests, 0 failures), `make check` and `make build` pass. Not installed, and not tried with a real microphone or the real framework: live behaviour is on Bo's test list.
 
