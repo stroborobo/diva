@@ -60,6 +60,17 @@ final class VoiceCommandTests: XCTestCase {
         }
     }
 
+    func testUnfinishedIntoAndWakeWordStillGrow() {
+        for said in ["Diva, translate in", "Diva, translate int", "Diva, switch to Fre", "Diva, translate to Fr"] {
+            XCTAssertEqual(VoiceCommand.parse(said), .incomplete, said)
+        }
+        for said in ["Di", "De", "Dee", "D"] { XCTAssertEqual(VoiceCommand.parse(said), .growingWake, said) }
+        // a full word that is no wake word, or more text after it, is not growing
+        XCTAssertEqual(VoiceCommand.parse("Dive"), .notCommand)
+        XCTAssertEqual(VoiceCommand.parse("Di hello"), .notCommand)
+        XCTAssertEqual(VoiceCommand.parse("Di "), .growingWake)
+    }
+
     func testUnknownThingsAreNotUnderstood() {
         for said in ["Diva is great", "Diva, translate to Klingon", "Diva, dance", "Diva, in the morning"] {
             XCTAssertEqual(VoiceCommand.parse(said), .notUnderstood, said)
@@ -116,6 +127,26 @@ final class VoiceGateTests: XCTestCase {
         XCTAssertEqual(r.found, .keyword(language: "fr"))
         XCTAssertEqual(r.volatile, "hello")
         XCTAssertEqual(mode.stripped("French, hello there"), "hello there")
+    }
+
+    func testRevisedCommandWordsDoNotLeak() {
+        var g = VoiceGate(keywordMode: false)
+        XCTAssertEqual(g.filter(confirmed: "", volatile: "Diva, translate to French", speechHeard: 2).found, .command(.once, language: "fr"))
+        // the recognizer revises the command words (same length): they must not come back as text
+        let r = g.filter(confirmed: "", volatile: "Deva, translate to Frenck, hello", speechHeard: 3)
+        XCTAssertNil(r.found)
+        XCTAssertEqual(r.volatile, "hello")
+        XCTAssertEqual(g.stripped("Diva, translate to French. Hello"), "Hello")
+        XCTAssertEqual(g.stripped("Diva, translate to French hello"), "hello")
+    }
+
+    func testAPartialWakeWordIsHeldAndAShortDictationStaysPlain() {
+        var g = VoiceGate(keywordMode: false)
+        XCTAssertTrue(g.filter(confirmed: "", volatile: "Di", speechHeard: 2).hold)
+        XCTAssertEqual(g.filter(confirmed: "", volatile: "Diva, translation off", speechHeard: 3).found, .command(.off, language: nil))
+        var lone = VoiceGate(keywordMode: false)
+        XCTAssertNil(lone.finish("Di"))
+        XCTAssertEqual(lone.stripped("Di"), "Di")
     }
 
     func testTheFinalTextDecidesWhenNothingWasChecked() {
