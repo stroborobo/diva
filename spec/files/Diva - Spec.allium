@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.3.1
+-- version: 0.4.0
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -18,12 +18,14 @@
 --   quit. From 0.3.0: voice commands at the start of a dictation
 --   ("Diva, translate to French") translate one dictation, or switch a
 --   translation mode for the app they are said in; live, on the Mac.
+--   From 0.4.0: tones for start, end and an unexpected end; installing
+--   or terminating Diva commits a running dictation first.
 -- Excludes (0.1.0 holds only what the yardstick needs):
 --   - Recording another hotkey (fixed ⇧F12)
 --   - Key combinations with modifiers before start and after commit
 --   - Start at login as a setting (macOS login items still work)
 --   - Hiding Diva's input source from the input source list
---   - Sounds for start and end; a menu bar icon that shows listening
+--   - A menu bar icon that shows listening
 --   - Separate messages for downloading the model or a missing network
 --   - Word lists, an interface for other programs to supply profiles,
 --     LLM correction or clean-up, writing in dialect, a smaller model,
@@ -62,6 +64,10 @@
 --   Diva.app carries its input method inside; macOS loads input methods
 --   only from ~/Library/Input Methods, so Diva copies it there and
 --   registers it on start when it is missing or older (AppStarts).
+--   make install quits a running Diva the normal way (Quit, so a running
+--   dictation is committed first) and waits until it has quit; only if
+--   it is still running after 10 s does it end it hard. Diva treats a
+--   termination request from macOS (SIGTERM, logout) like Quit.
 -- Forms: behaviour in this file (checked by allium check). No UI file:
 --   the menu and the settings window are plain and need no styling.
 -- Technique (decided): a menu-bar-only app (no Dock icon); the input
@@ -141,6 +147,10 @@ enum Reactivation { never | when_no_field | always }
 -- (in WoW e.g. to open the chat).
 -- What a voice command asks for (see Rules: voice commands).
 enum TranslationCommand { once | always | keywords_on | off }
+
+-- Diva's short tones, each a different system sound so I can tell them
+-- apart without looking (which sounds is open; warning stays as built).
+enum Tone { start | end | aborted | command | warning }
 
 enum ProfileKey { none | return | escape | f13 | f14 | f15 | f16 | f17 | f18 | f19 | f20 }
 
@@ -383,7 +393,7 @@ rule HotkeyRefused {
         or (exists profile and (profile.key_before_start != none or profile.key_after_commit != none)
             and not app.accessibility)
     ensures:
-        WarningTonePlayed()
+        TonePlayed(warning)
         DictationRefused(
             reason: if app.model_state != ready: model_not_ready
                 else if app.microphone != granted: no_microphone
@@ -407,6 +417,7 @@ rule FieldFound {
         d.marked = "…"
         MarkedTextShown(d, "…")
         ListeningStarted(d)
+        TonePlayed(start)
 
     -- The "…" shows at once that Diva listens; the first recognized text
     -- replaces it. It is a placeholder, never committed as text (TextHeard
@@ -420,7 +431,7 @@ rule NoFieldFound {
     requires: not has_text_field
     ensures:
         InputSourceRestored(d.previous_input_source)
-        WarningTonePlayed()
+        TonePlayed(warning)
         DictationRefused(reason: no_text_field)
         not exists d
 
@@ -515,7 +526,7 @@ rule CommandTranslateOnce {
     requires: d.committed = ""
     requires: command = once
     ensures:
-        CommandTonePlayed()
+        TonePlayed(command)
         d.translate_to = language
 
     -- Only this dictation; a mode of this app is left as it is.
@@ -528,7 +539,7 @@ rule CommandTranslateAlways {
     requires: d.committed = ""
     requires: command = always
     ensures:
-        CommandTonePlayed()
+        TonePlayed(command)
         if exists mode:
             mode.target = language
         else:
@@ -543,7 +554,7 @@ rule CommandKeywordsOn {
     requires: d.committed = ""
     requires: command = keywords_on
     ensures:
-        CommandTonePlayed()
+        TonePlayed(command)
         if exists mode:
             mode.target = null
         else:
@@ -561,7 +572,7 @@ rule CommandTranslationOff {
     requires: d.committed = ""
     requires: command = off
     ensures:
-        CommandTonePlayed()
+        TonePlayed(command)
         if exists mode:
             not exists mode
         d.translate_to = null
@@ -596,7 +607,7 @@ rule CommandNotUnderstood {
     requires: d.status in {listening, committing}
     requires: d.committed = ""
     ensures:
-        WarningTonePlayed()
+        TonePlayed(warning)
         d.rejected = true
         d.translate_to = null
 }
@@ -678,7 +689,7 @@ rule TranslationUnavailable {
     requires: d.status in {listening, committing}
     requires: d.translate_to != null
     ensures:
-        WarningTonePlayed()
+        TonePlayed(warning)
         d.translate_to = null
 
     -- The reason goes into Diva.log. Whatever was heard is shown or
@@ -696,6 +707,7 @@ rule TranslatedDictationCommits {
         InputSourceRestored(d.previous_input_source)
         if exists profile and profile.key_after_commit != none:
             KeyPressed(profile.key_after_commit)
+        TonePlayed(end)
         not exists d
         if app.quitting:
             DivaQuit()
@@ -728,10 +740,40 @@ rule FocusLeavesField {
             TextCommittedIntoField(d, d.marked)
         InputSourceRestored(d.previous_input_source)
         RecognitionDiscarded(d)
+        if d.status = listening:
+            TonePlayed(aborted)
         not exists d
         if app.quitting:
             DivaQuit()
+
+    -- The aborted tone says the dictation ended without my stop, so I
+    -- notice at once that nothing more goes into the field.
 }
+
+-- Diva's app is gone while its input method writes into a field (it
+-- crashed or was killed hard): after about 2 s without word from the
+-- app, the input method ends the dictation itself. It commits the
+-- marked text as it stands (the "…" placeholder is removed, never
+-- committed), plays the aborted tone and gives the keys back. When Diva
+-- starts again and its own input source is still selected, it switches
+-- back to the layout that was active before (or the first other
+-- enabled keyboard layout). Built in 0.1.1; in the spec from 0.4.0.
+rule InputMethodEndsOrphanedDictation {
+    when: InputMethodLostApp(marked)
+    ensures:
+        if marked != "…":
+            OrphanedTextCommitted(marked)
+        TonePlayed(aborted)
+}
+
+-- After Diva restarts, the field that had the focus may still be bound
+-- to the input method process of the old Diva, so the new one never
+-- attaches and the first hotkey press is refused with no_text_field
+-- (seen on 29 November: refused at the first press after make install,
+-- the second press worked). The first press after a restart must work
+-- like any other: the build finds why and makes the new input method
+-- attach (for example by one reactivation of the app when no field
+-- attaches right after a restart).
 
 -- The recognizer has decoded the rest. It is committed (possibly empty),
 -- then the input source goes back, then the profile's key after commit.
@@ -746,6 +788,7 @@ rule DictationCommits {
         InputSourceRestored(d.previous_input_source)
         if exists profile and profile.key_after_commit != none:
             KeyPressed(profile.key_after_commit)
+        TonePlayed(end)
         not exists d
         if app.quitting:
             DivaQuit()
@@ -813,6 +856,14 @@ rule QuitWhileDictating {
     -- by a focus change, or dropped while still starting: no text is
     -- lost. After quit it holds neither the model nor the microphone; no
     -- menu bar icon, the hotkey does nothing.
+}
+
+rule TerminationRequested {
+    when: TerminateRequested()
+    ensures: Quit(user)
+
+    -- SIGTERM (make install, logout, Activity Monitor's Quit) goes the
+    -- way of Quit: a running dictation is committed first.
 }
 
 rule QuitIdle {
@@ -899,6 +950,8 @@ surface SystemEvents {
         AccessibilityChecked(granted)
         InputSourceChecked(ready, failure?)
         HotkeyPressedToStart(target_bundle_id?, active_input_source)
+        TerminateRequested()
+        InputMethodLostApp(marked)
         for d in app.current:
             FieldChecked(d, has_text_field)
             HotkeyPressedToStop(d)
