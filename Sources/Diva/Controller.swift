@@ -37,6 +37,15 @@ final class Controller: ObservableObject {
     private var dictationLanguage: String?
     /// Marked text goes out on every decode: a down input method logs once.
     private var markFailures = FirstFailureOnly()
+    private let translator = Translator()
+    /// The keyword check of the running dictation (recognition layer).
+    private var keyword = KeywordGate()
+    /// One live translation runs at a time; the newest request waits for it
+    /// (the translation of a growing sentence only needs its latest state).
+    private var translationRunning: Task<Void, Never>?
+    private var translationPending: (target: String, text: String)?
+    /// Counts dictations: a translation of an earlier one is dropped.
+    private var dictationID = 0
 
     init() {
         var profiles: [Profile] = []
@@ -203,6 +212,8 @@ final class Controller: ObservableObject {
         case let .markedTextShown(text):
             let failed = await ime.send(.mark, text) == nil
             if markFailures.shouldLog(failed: failed) { log("marked text of \(text.count) characters not delivered to the input method (further failures are not logged until one is delivered)") }
+        case let .translationRequested(target, confirmed, volatile):
+            requestLiveTranslation(target: target, text: confirmed + volatile)
         case .finalRecognitionRequested: requestFinalRecognition()
         case let .inputSourceRestored(id):
             log("restoring source \(id) \(sinceHotkey)")
@@ -240,11 +251,12 @@ final class Controller: ObservableObject {
         dictationStart = Date()
         dictationLanguage = language
         markFailures = FirstFailureOnly()
+        keyword = KeywordGate()
+        dictationID += 1
+        translationPending = nil
         do {
             try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
-                Task { @MainActor in
-                    self?.send(.textRecognized(confirmed: confirmed, volatile: marked, speechHeard: heard))
-                }
+                Task { @MainActor in self?.recognized(confirmed, marked, heard) }
             }
         } catch {
             log("recognizer failed to start: \(error)")
@@ -253,12 +265,64 @@ final class Controller: ObservableObject {
         }
     }
 
+    /// The recognition layer: the keyword is looked for in the first shown text
+    /// and never reaches the rules as text.
+    private func recognized(_ confirmed: String, _ marked: String, _ heard: Double) {
+        guard state.dictation?.status == .listening else { return }
+        let r = keyword.filter(confirmed: confirmed, volatile: marked, speechHeard: heard)
+        if r.keywordHeard {
+            log("keyword heard \(sinceHotkey): translating into \(translationTarget)")
+            send(.translationKeywordHeard)
+        }
+        send(.textRecognized(confirmed: r.confirmed, volatile: r.volatile, speechHeard: heard))
+    }
+
+    private func translationFailed(_ error: Error) {
+        log("translation failed: \(error)")
+        send(.translationFailed("\(error)"))
+    }
+
+    private func requestLiveTranslation(target: String, text: String) {
+        translationPending = (target, text)
+        guard translationRunning == nil else { return }
+        let id = dictationID
+        translationRunning = Task { [weak self] in
+            while let self, let job = await self.takePending(id) {
+                do {
+                    let translated = try await self.translator.translate(job.text, to: job.target)
+                    await MainActor.run { if self.dictationID == id { self.send(.translationReady(translated)) } }
+                } catch {
+                    await MainActor.run { if self.dictationID == id { self.translationFailed(error) } }
+                }
+            }
+            await MainActor.run { self?.translationRunning = nil }
+        }
+    }
+
+    private func takePending(_ id: Int) -> (target: String, text: String)? {
+        defer { translationPending = nil }
+        return dictationID == id ? translationPending : nil
+    }
+
     /// The final text minus what is committed already is the rest; the
     /// recording keeps the committed text this dictation wrote plus that rest.
     private func requestFinalRecognition() {
         let committed = committedSoFar
         Task {
-            let (all, summary) = await recognizer.finish()
+            let (heardText, summary) = await recognizer.finish()
+            let all = keyword.stripped(heardText)
+            if let target = state.dictation?.translateTo {
+                await translationRunning?.value
+                do {
+                    let translated = try await translator.translate(all, to: target)
+                    log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, translated into \(target), \(translated.count) characters")
+                    send(.finalTranslationReady(translated))
+                    keepRecording(summary, committed: translated)
+                    return
+                } catch {
+                    translationFailed(error)
+                }
+            }
             let rest = finalRest(final: all, committed: committed)
             let extends = all.hasPrefix(committed)
             log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, final decode \(summary.finalDecoded ? "ok" : "failed or too short"), final rest \(rest.count) characters (\(rest.split(separator: " ").count) words)\(extends ? "" : ", final text does not extend the committed text")")

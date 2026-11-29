@@ -64,6 +64,8 @@ public struct Dictation: Equatable, Sendable {
     public var previousInputSource: String
     public var committed: String
     public var marked: String
+    /// The target language once the keyword was heard; nil: no translation.
+    public var translateTo: String?
 }
 
 public struct AppState: Equatable, Sendable {
@@ -100,6 +102,11 @@ public enum Event: Equatable, Sendable {
     /// and noise don't count).
     case textRecognized(confirmed: String, volatile: String, speechHeard: Double)
     case finalTextRecognized(rest: String)
+    /// The recognition layer found the keyword in the first shown text.
+    case translationKeywordHeard
+    case translationReady(String)
+    case finalTranslationReady(String)
+    case translationFailed(String)
     case focusLeft
     case addProfile(bundleID: String, name: String)
     case changeProfile(bundleID: String, keyBeforeStart: ProfileKey, keyAfterCommit: ProfileKey,
@@ -122,6 +129,8 @@ public enum Effect: Equatable, Sendable {
     case dictationRefused(RefuseReason)
     case textCommittedIntoField(String)
     case markedTextShown(String)
+    /// Translate confirmed plus volatile (without the keyword) as a whole.
+    case translationRequested(target: String, confirmed: String, volatile: String)
     case finalRecognitionRequested
     case inputSourceRestored(String)
     case recognitionDiscarded
@@ -226,7 +235,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         }
         s.dictation = Dictation(targetBundleID: target, language: profile?.language,
                                 status: .starting, previousInputSource: active,
-                                committed: "", marked: "")
+                                committed: "", marked: "", translateTo: nil)
         if let key = profile?.keyBeforeStart, key != .none { fx.append(.keyPressed(key)) }
         fx.append(.inputSourceSwitchedToDiva)
         if let profile, profile.reactivateAfterSwitch != .never {
@@ -252,7 +261,14 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         }
 
     case let .textRecognized(confirmed, volatile, speechHeard):
-        guard var d = s.dictation, d.status == .listening, speechHeard >= firstTextAfterSpeech else { break }
+        guard var d = s.dictation, d.status == .listening else { break }
+        if let target = d.translateTo {
+            // A translation of a growing sentence changes word order: nothing
+            // is committed before the stop.
+            fx.append(.translationRequested(target: target, confirmed: confirmed, volatile: volatile))
+            break
+        }
+        guard speechHeard >= firstTextAfterSpeech else { break }
         // Whenever nothing is marked, the "…" says Diva still listens.
         let shown = volatile.isEmpty ? listeningMark : volatile
         // Text in the field is never taken back: a confirmed text that does
@@ -265,8 +281,32 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         fx.append(.markedTextShown(shown))
         s.dictation = d
 
+    case .translationKeywordHeard:
+        guard let d = s.dictation, d.status == .listening, d.translateTo == nil, d.committed.isEmpty else { break }
+        s.dictation?.translateTo = translationTarget
+
+    case let .translationReady(translated):
+        guard var d = s.dictation, d.status == .listening, d.translateTo != nil else { break }
+        let shown = translated.isEmpty ? listeningMark : translated
+        d.marked = shown
+        fx.append(.markedTextShown(shown))
+        s.dictation = d
+
+    case let .translationFailed(reason):
+        _ = reason  // goes into Diva.log at the edge
+        guard let d = s.dictation, d.status != .starting, d.translateTo != nil else { break }
+        s.dictation?.translateTo = nil
+        fx.append(.warningTonePlayed)
+
+    case let .finalTranslationReady(translated):
+        guard let d = s.dictation, d.status == .committing, d.translateTo != nil else { break }
+        fx += [.textCommittedIntoField(translated), .inputSourceRestored(d.previousInputSource)]
+        if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
+        s.dictation = nil
+        if s.quitting { fx.append(.quit) }
+
     case let .finalTextRecognized(rest):
-        guard let d = s.dictation, d.status == .committing else { break }
+        guard let d = s.dictation, d.status == .committing, d.translateTo == nil else { break }
         fx += [.textCommittedIntoField(rest), .inputSourceRestored(d.previousInputSource)]
         if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
         s.dictation = nil

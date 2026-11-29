@@ -52,8 +52,8 @@ timer, the way live dictation would. `make -C probe/ime-spike install`, then add
 ## Diva
 
 Menu bar app with a thin input method inside; dictation with live text in
-the focused field. Built from spec 0.1.1, source commit
-`d68d311c8e0f103f06af75d1cf4b6828a52287c8` (`spec/SOURCE.md`).
+the focused field. Built from spec 0.2.0, source commit
+`bcd77780bbcb99b9193ee75842f48d39fed6a7b7` (`spec/SOURCE.md`).
 
 ```sh
 make test      # rules and profile file (swift test)
@@ -79,9 +79,18 @@ profile file, the wire format), `Sources/Diva` (menu bar app, recognizer,
 settings), `Sources/DivaIME` (input method). Diva copies `DivaIME.app` to
 `~/Library/Input Methods` at start when it is missing or older.
 
+## Translation
+
+Say "French" (or "Französisch") first in a dictation and Diva translates it
+live into French with Apple's on-device Translation framework; the keyword
+itself is dropped, and the translation stands as marked text and is committed
+at stop. The language data (French, and the language you speak) must be added
+in System Settings → General → Language & Region → Translation Languages;
+without it Diva plays the warning tone and dictates untranslated.
+
 ## Status
 
-Spec 0.1.1 built; see the newest file in `reports/` for what was tried and
+Spec 0.2.0 built; see the newest file in `reports/` for what was tried and
 what is still to check by hand (World of Warcraft with Telekin).
 `asr-bench` and `probe/ime-spike` are the experiments that led to it.
 
@@ -95,6 +104,11 @@ what is still to check by hand (World of Warcraft with Telekin).
   written until the file is fixed. The earlier forms still read:
   `return_before_start`/`return_after_commit` (true is Return) and a
   Boolean `reactivate_after_switch`; the next save writes today's form.
+- Translation: `TranslationSession(installedSource:target:)` (macOS 26, no
+  view needed, `probe/translation`); the source language comes from
+  `NLLanguageRecognizer`. One live translation runs at a time, the newest
+  text waits (about 0.1-0.5 s each); after a failed live translation the next
+  recognition is shown untranslated.
 - Hotkey: Carbon `RegisterEventHotKey` for ⇧F12 (no permission needed).
 - The recognizer windows the audio itself (spec Technique; `probe/windowed`):
   segment ≥ 8 s confirms words ending 3 s before the end, cutting in a pause
