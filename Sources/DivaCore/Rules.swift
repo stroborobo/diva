@@ -68,6 +68,9 @@ public struct Dictation: Equatable, Sendable {
     public var translateTo: String?
     /// Keyword mode of the app, and no language heard yet: the placeholder reads "TR …".
     public var awaitingLanguage = false
+    /// Started with "Diva" but no command was understood: everything heard stays
+    /// marked, nothing is committed, and the text is dropped at stop.
+    public var rejected = false
 }
 
 public struct AppState: Equatable, Sendable {
@@ -134,6 +137,8 @@ public enum Effect: Equatable, Sendable {
     case listeningStarted(language: String?)
     case warningTonePlayed
     case commandTonePlayed
+    /// The marked text goes away without committing anything.
+    case markedTextRemoved
     case dictationRefused(RefuseReason)
     case textCommittedIntoField(String)
     case markedTextShown(String)
@@ -290,6 +295,13 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
 
     case let .textRecognized(confirmed, volatile, speechHeard):
         guard var d = s.dictation, d.status == .listening else { break }
+        if d.rejected {
+            let all = confirmed + volatile
+            d.marked = all.isEmpty ? listeningMark : all
+            fx.append(.markedTextShown(d.marked))
+            s.dictation = d
+            break
+        }
         if let target = d.translateTo {
             // A translation of a growing sentence changes word order: nothing
             // is committed before the stop.
@@ -327,8 +339,10 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         s.dictation = d
 
     case .voiceCommandNotUnderstood:
-        guard s.dictation != nil, s.dictation?.status != .starting else { break }
+        guard let d = s.dictation, d.status != .starting, d.committed.isEmpty else { break }
         s.dictation?.awaitingLanguage = false
+        s.dictation?.rejected = true
+        s.dictation?.translateTo = nil
         fx.append(.warningTonePlayed)
 
     case let .translationKeywordHeard(language):
@@ -359,6 +373,13 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
 
     case let .finalTextRecognized(rest):
         guard let d = s.dictation, d.status == .committing, d.translateTo == nil else { break }
+        if d.rejected {
+            fx += [.markedTextRemoved, .inputSourceRestored(d.previousInputSource)]
+            if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
+            s.dictation = nil
+            if s.quitting { fx.append(.quit) }
+            break
+        }
         fx += [.textCommittedIntoField(rest), .inputSourceRestored(d.previousInputSource)]
         if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
         s.dictation = nil
@@ -367,7 +388,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
     case .focusLeft:
         guard let d = s.dictation, d.status != .committing else { break }
         // The "…" is a placeholder, not text: it is never committed.
-        if d.status == .listening, d.marked != listeningMark { fx.append(.textCommittedIntoField(d.marked)) }
+        if d.status == .listening, d.marked != listeningMark, !d.rejected { fx.append(.textCommittedIntoField(d.marked)) }
         fx += [.inputSourceRestored(d.previousInputSource), .recognitionDiscarded]
         s.dictation = nil
         if s.quitting { fx.append(.quit) }

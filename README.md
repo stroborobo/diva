@@ -52,8 +52,8 @@ timer, the way live dictation would. `make -C probe/ime-spike install`, then add
 ## Diva
 
 Menu bar app with a thin input method inside; dictation with live text in
-the focused field. Built from spec 0.3.0, source commit
-`8cf2cca884f015951f10a5114039a6c542b2f014` (`spec/SOURCE.md`).
+the focused field. Built from spec 0.3.1, source commit
+`40aeee2311c075596f61cb9225f8bb82b4503bd5` (`spec/SOURCE.md`).
 
 ```sh
 make test      # rules and profile file (swift test)
@@ -91,7 +91,7 @@ shown; "Diva" is the wake word, "please" and punctuation don't matter):
   the first word ("Spanish, …") translates that dictation. "Diva, translation
   off" ends any mode of the app.
 - Modes live in memory (gone after a restart) and per app. A command tone
-  (Tink) confirms a command; the warning tone says "Diva …" was no command.
+  (Tink) confirms a command; the warning tone says "Diva …" was no command: that dictation shows everything heard marked, commits nothing and drops it at stop.
   The placeholder reads "FR …" while translating, "TR …" in keyword mode.
 
 The translation runs on the Mac with Apple's Translation framework; the
@@ -101,7 +101,7 @@ plays the warning tone and dictates untranslated.
 
 ## Status
 
-Spec 0.3.0 built; see the newest file in `reports/` for what was tried and
+Spec 0.3.1 built; see the newest file in `reports/` for what was tried and
 what is still to check by hand (World of Warcraft with Telekin).
 `asr-bench` and `probe/ime-spike` are the experiments that led to it.
 

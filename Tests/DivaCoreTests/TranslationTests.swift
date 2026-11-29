@@ -198,6 +198,33 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertEqual(s.modes, modes)
     }
 
+    func testRejectedDictationShowsEverythingMarkedAndDropsItAtStop() {
+        var s = listening(modes: [TranslationMode(bundleID: "app", target: "fr")])
+        s = reduce(s, .voiceCommandNotUnderstood).0
+        XCTAssertTrue(s.dictation?.rejected ?? false)
+        XCTAssertNil(s.dictation?.translateTo)
+        let (n, fx) = reduce(s, .textRecognized(confirmed: "Diva is", volatile: " great", speechHeard: 3))
+        XCTAssertEqual(fx, [.markedTextShown("Diva is great")])
+        XCTAssertEqual(n.dictation?.committed, "")
+        // focus leaves: the marked text is not committed
+        XCTAssertEqual(reduce(n, .focusLeft).1, [.inputSourceRestored("de"), .recognitionDiscarded])
+        // stop: removed, source back, key after commit
+        var t = ready(profiles: [Profile(bundleID: "app", name: "A", keyAfterCommit: .return)])
+        for e: Event in [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true),
+                         .voiceCommandNotUnderstood, .hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva")] {
+            t = reduce(t, e).0
+        }
+        let end = reduce(t, .finalTextRecognized(rest: "Diva is great"))
+        XCTAssertNil(end.0.dictation)
+        XCTAssertEqual(end.1, [.markedTextRemoved, .inputSourceRestored("de"), .keyPressed(.return)])
+    }
+
+    func testRejectionAlsoCountsAtStop() {
+        let s = run(listening(), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva"), .voiceCommandNotUnderstood])
+        XCTAssertEqual(s.1.suffix(1), [.warningTonePlayed])
+        XCTAssertEqual(reduce(s.0, .finalTextRecognized(rest: "Diva, trans")).1, [.markedTextRemoved, .inputSourceRestored("de")])
+    }
+
     func testNoCommandAfterCommittedText() {
         var s = listening()
         s.dictation?.committed = "x"

@@ -204,6 +204,8 @@ final class Controller: ObservableObject {
         case .inputSourceSwitchedToDiva: await switchToDiva()
         case let .appReactivationRequested(id, mode): await reactivate(id, mode)
         case let .listeningStarted(language): await startListening(language: language)
+        case .markedTextRemoved:
+            if await ime.send(.commit, "") == nil { log("removal of the marked text not delivered to the input method") }
         case .commandTonePlayed: NSSound(named: "Tink")?.play()
         case .warningTonePlayed: (NSSound(named: "Basso") ?? NSSound(named: "Funk"))?.play()
         case .dictationRefused: break
