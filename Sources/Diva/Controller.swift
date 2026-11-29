@@ -43,7 +43,7 @@ final class Controller: ObservableObject {
     /// One live translation runs at a time; the newest request waits for it
     /// (the translation of a growing sentence only needs its latest state).
     private var translationRunning: Task<Void, Never>?
-    private var translationPending: (target: String, text: String)?
+    private var translationQueue = TranslationQueue()
     /// Counts dictations: a translation of an earlier one is dropped.
     private var dictationID = 0
 
@@ -253,7 +253,6 @@ final class Controller: ObservableObject {
         markFailures = FirstFailureOnly()
         keyword = KeywordGate()
         dictationID += 1
-        translationPending = nil
         do {
             try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
                 Task { @MainActor in self?.recognized(confirmed, marked, heard) }
@@ -283,25 +282,20 @@ final class Controller: ObservableObject {
     }
 
     private func requestLiveTranslation(target: String, text: String) {
-        translationPending = (target, text)
-        guard translationRunning == nil else { return }
         let id = dictationID
-        translationRunning = Task { [weak self] in
-            while let self, let job = await self.takePending(id) {
+        guard translationQueue.request(.init(dictation: id, target: target, text: text)) else { return }
+        // Everything between two awaits runs on the main actor, so a request
+        // cannot slip in between a runner's last look at the queue and its end.
+        translationRunning = Task { @MainActor [weak self] in
+            while let self, let job = self.translationQueue.next(for: id) {
                 do {
                     let translated = try await self.translator.translate(job.text, to: job.target)
-                    await MainActor.run { if self.dictationID == id { self.send(.translationReady(translated)) } }
+                    if self.dictationID == id { self.send(.translationReady(translated)) }
                 } catch {
-                    await MainActor.run { if self.dictationID == id { self.translationFailed(error) } }
+                    if self.dictationID == id { self.translationFailed(error) }
                 }
             }
-            await MainActor.run { self?.translationRunning = nil }
         }
-    }
-
-    private func takePending(_ id: Int) -> (target: String, text: String)? {
-        defer { translationPending = nil }
-        return dictationID == id ? translationPending : nil
     }
 
     /// The final text minus what is committed already is the rest; the
@@ -311,10 +305,13 @@ final class Controller: ObservableObject {
         Task {
             let (heardText, summary) = await recognizer.finish()
             let all = keyword.stripped(heardText)
+            await translationRunning?.value
+            // Read after the wait: a live translation that failed meanwhile
+            // has ended the translation, and the rest is committed untranslated.
             if let target = state.dictation?.translateTo {
-                await translationRunning?.value
                 do {
                     let translated = try await translator.translate(all, to: target)
+                    if state.dictation?.translateTo == nil { throw Translator.Failure(description: "translation ended meanwhile") }
                     log("dictation done: \(summary.windows) windows, \(String(format: "%.1f", summary.audioSeconds)) s audio, translated into \(target), \(translated.count) characters")
                     send(.finalTranslationReady(translated))
                     keepRecording(summary, committed: translated)

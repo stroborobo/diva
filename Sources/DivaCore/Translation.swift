@@ -66,3 +66,45 @@ public struct KeywordGate: Sendable {
                       keywordHeard: keywordHeard)
     }
 }
+
+/// Which live translation runs next: one runner at a time per dictation, and
+/// only the newest text waits. A pending request always gets a runner, and a
+/// request of a newer dictation is never dropped by an older runner.
+public struct TranslationQueue: Sendable {
+    public struct Job: Equatable, Sendable {
+        public var dictation: Int
+        public var target: String
+        public var text: String
+
+        public init(dictation: Int, target: String, text: String) {
+            self.dictation = dictation
+            self.target = target
+            self.text = text
+        }
+    }
+
+    private var pending: Job?
+    private var runner: Int?
+
+    public init() {}
+
+    /// Stores the job as the newest; true when the caller must start a runner for its dictation.
+    public mutating func request(_ job: Job) -> Bool {
+        pending = job
+        if runner == job.dictation { return false }
+        runner = job.dictation
+        return true
+    }
+
+    /// The runner of `dictation` asks for its next job; nil ends that runner
+    /// (a runner that another dictation replaced just ends).
+    public mutating func next(for dictation: Int) -> Job? {
+        guard runner == dictation else { return nil }
+        if let job = pending, job.dictation == dictation {
+            pending = nil
+            return job
+        }
+        runner = nil
+        return nil
+    }
+}

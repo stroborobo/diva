@@ -148,3 +148,28 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(reduce(s, .focusLeft).1, [.textCommittedIntoField("Bonjour"), .inputSourceRestored("de"), .recognitionDiscarded])
     }
 }
+
+final class TranslationQueueTests: XCTestCase {
+    private func job(_ d: Int, _ t: String) -> TranslationQueue.Job { .init(dictation: d, target: "fr", text: t) }
+
+    func testOnlyTheNewestWaitsAndOneRunnerRuns() {
+        var q = TranslationQueue()
+        XCTAssertTrue(q.request(job(1, "a")))
+        XCTAssertFalse(q.request(job(1, "b")))
+        XCTAssertFalse(q.request(job(1, "c")))
+        XCTAssertEqual(q.next(for: 1), job(1, "c"))
+        XCTAssertNil(q.next(for: 1))
+        // the runner ended: the next request starts a new one
+        XCTAssertTrue(q.request(job(1, "d")))
+    }
+
+    func testARequestOfANewDictationSurvivesTheOldRunner() {
+        var q = TranslationQueue()
+        XCTAssertTrue(q.request(job(1, "a")))
+        XCTAssertEqual(q.next(for: 1), job(1, "a"))
+        // dictation 2 asks while the old runner still translates
+        XCTAssertTrue(q.request(job(2, "x")))
+        XCTAssertNil(q.next(for: 1))
+        XCTAssertEqual(q.next(for: 2), job(2, "x"))
+    }
+}
