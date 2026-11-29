@@ -17,6 +17,7 @@ public enum Wire {
         case commit = 4     // replace the marked text with final text
         case hasField = 5   // reply the bundle id of the attached field's app, "" for none
         case ping = 6       // reply "pong"; also reports the bundle's version
+        case markPlaceholder = 7  // like mark, but the text is never committed (placeholder, rejected words)
     }
 
     /// Input method -> app.

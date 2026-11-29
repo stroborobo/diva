@@ -59,8 +59,8 @@ func sendToApp(_ id: Wire.ToApp) {
         MainActor.assumeIsolated {
             log("the app is gone: ending the dictation")
             // The marked text as it stands goes into the field ("…" is only a placeholder).
-            if !Session.marked.isEmpty, Session.marked != listeningMark { Session.target?.commit(Session.marked) }
-            else { Session.target?.commit("") }
+            // The app said which marked text may be committed; a placeholder or a rejected dictation's words may not.
+            Session.target?.commit(Session.marked)
             (NSSound(named: "Sosumi"))?.play()
             endDictation()
         }
@@ -160,9 +160,9 @@ final class DivaIMEController: IMKInputController {
         return true
     }
 
-    func show(_ text: String) {
+    func show(_ text: String, committable: Bool = true) {
         guard clientIsTheField() else { return }
-        Session.marked = text
+        Session.marked = committable ? text : ""
         client()?.setMarkedText(text, selectionRange: NSRange(location: text.utf16.count, length: 0),
                                 replacementRange: notFound)
     }
@@ -187,6 +187,7 @@ let handleRequest: CFMessagePortCallBack = { _, msgid, data, _ in
             endDictation()
             log("end")
         case .mark: Session.target?.show(text)
+        case .markPlaceholder: Session.target?.show(text, committable: false)
         case .commit: Session.target?.commit(text)
         case .hasField: reply = Session.tracker.fieldApp ?? ""
         case .ping: reply = "pong"

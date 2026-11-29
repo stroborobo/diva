@@ -235,8 +235,8 @@ final class Controller: ObservableObject {
         case let .textCommittedIntoField(text):
             committedSoFar += text
             if await ime.send(.commit, text) == nil { log("commit of \(text.count) characters not delivered to the input method") }
-        case let .markedTextShown(text):
-            let failed = await ime.send(.mark, text) == nil
+        case let .markedTextShown(text, committable):
+            let failed = await ime.send(committable ? .mark : .markPlaceholder, text) == nil
             if markFailures.shouldLog(failed: failed) { log("marked text of \(text.count) characters not delivered to the input method (further failures are not logged until one is delivered)") }
         case let .translationRequested(target, confirmed, volatile):
             requestLiveTranslation(target: target, text: confirmed + volatile)
@@ -263,7 +263,9 @@ final class Controller: ObservableObject {
             // After a restart the focused field may still be bound to the old input
             // method process, so the new one never attaches: the first dictation
             // reactivates the app once, which makes it attach again.
-            if !found, !restartRetried, let id = state.dictation?.targetBundleID {
+            // Not when the profile's own reactivation already ran for this press.
+            let profileReactivated = state.profile(for: state.dictation?.targetBundleID)?.reactivateAfterSwitch ?? .never != .never
+            if !found, !restartRetried, !profileReactivated, let id = state.dictation?.targetBundleID {
                 log("no field attached at the first dictation since the start: reactivating \(id) once")
                 await reactivate(id, .always)
                 found = await checkField()
@@ -294,7 +296,6 @@ final class Controller: ObservableObject {
             }
         } catch {
             log("recognizer failed to start: \(error)")
-            playTone(.warning)
             send(.focusLeft)
         }
     }

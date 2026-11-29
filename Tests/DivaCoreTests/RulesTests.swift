@@ -41,7 +41,7 @@ final class RulesTests: XCTestCase {
         let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de"),
                                                    .fieldChecked(hasTextField: true)])
         XCTAssertEqual(s.dictation?.status, .listening)
-        XCTAssertEqual(fx.suffix(3), [.markedTextShown("…"), .listeningStarted(language: "en"), .tonePlayed(.start)])
+        XCTAssertEqual(fx.suffix(3), [.markedTextShown("…", committable: false), .listeningStarted(language: "en"), .tonePlayed(.start)])
         XCTAssertEqual(s.dictation?.marked, "…")
     }
 
@@ -92,7 +92,7 @@ final class RulesTests: XCTestCase {
 
     func testPlaceholderShowsAgainWhenEverythingIsCommitted() {
         let (s, fx) = run(listening(), [.textRecognized(confirmed: "Hello", volatile: "", speechHeard: 9)])
-        XCTAssertEqual(fx, [.textCommittedIntoField("Hello"), .markedTextShown("…")])
+        XCTAssertEqual(fx, [.textCommittedIntoField("Hello"), .markedTextShown("…", committable: false)])
         // never committed: a focus change commits nothing more
         XCTAssertEqual(run(s, [.focusLeft]).1, [.inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
     }

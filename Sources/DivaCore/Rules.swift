@@ -143,7 +143,9 @@ public enum Effect: Equatable, Sendable {
     case markedTextRemoved
     case dictationRefused(RefuseReason)
     case textCommittedIntoField(String)
-    case markedTextShown(String)
+    /// `committable`: false for a placeholder or a rejected dictation's words, which
+    /// are never committed (not even by an input method whose app is gone).
+    case markedTextShown(String, committable: Bool = true)
     /// Translate confirmed plus volatile (without the keyword) as a whole.
     case translationRequested(target: String, confirmed: String, volatile: String)
     case finalRecognitionRequested
@@ -288,7 +290,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         } else if hasField {
             s.dictation?.status = .listening
             s.dictation?.marked = listeningMark
-            fx += [.markedTextShown(d.placeholder), .listeningStarted(language: d.language), .tonePlayed(.start)]
+            fx += [.markedTextShown(d.placeholder, committable: false), .listeningStarted(language: d.language), .tonePlayed(.start)]
         } else {
             s.dictation = nil
             fx += [.inputSourceRestored(d.previousInputSource), .tonePlayed(.warning),
@@ -300,7 +302,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         if d.rejected {
             let all = confirmed + volatile
             d.marked = all.isEmpty ? listeningMark : all
-            fx.append(.markedTextShown(d.marked))
+            fx.append(.markedTextShown(d.marked, committable: false))
             s.dictation = d
             break
         }
@@ -322,7 +324,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
             d.committed = confirmed
         }
         d.marked = shown
-        fx.append(.markedTextShown(shown))
+        fx.append(.markedTextShown(shown, committable: !volatile.isEmpty))
         s.dictation = d
 
     case let .voiceCommandHeard(command, language):
@@ -357,7 +359,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
     case let .translationReady(translated):
         guard var d = s.dictation, d.status == .listening, d.translateTo != nil else { break }
         d.marked = translated.isEmpty ? listeningMark : translated
-        fx.append(.markedTextShown(translated.isEmpty ? d.placeholder : translated))
+        fx.append(.markedTextShown(translated.isEmpty ? d.placeholder : translated, committable: !translated.isEmpty))
         s.dictation = d
 
     case let .translationFailed(reason):

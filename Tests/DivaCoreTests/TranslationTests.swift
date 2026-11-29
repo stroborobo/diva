@@ -190,7 +190,7 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertEqual(s.modes, [TranslationMode(bundleID: "app", target: "es")])
         let (next, fx) = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)])
         XCTAssertEqual(next.dictation?.translateTo, "es")
-        XCTAssertEqual(fx.suffix(3).first, .markedTextShown("ES …"))
+        XCTAssertEqual(fx.suffix(3).first, .markedTextShown("ES …", committable: false))
         let other = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "other", activeInputSource: "de"), .fieldChecked(hasTextField: true)]).0
         XCTAssertNil(other.dictation?.translateTo)
         // a second "always" replaces the target
@@ -202,7 +202,7 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertEqual(s.modes, [TranslationMode(bundleID: "app", target: nil)])
         XCTAssertNil(s.dictation?.translateTo)
         let (next, fx) = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)])
-        XCTAssertEqual(fx.suffix(3).first, .markedTextShown("TR …"))
+        XCTAssertEqual(fx.suffix(3).first, .markedTextShown("TR …", committable: false))
         s = run(next, [.translationKeywordHeard(language: "fr")]).0
         XCTAssertEqual(s.dictation?.translateTo, "fr")
         // without keyword mode a keyword event does nothing
@@ -212,7 +212,7 @@ final class TranslationRulesTests: XCTestCase {
     func testPlaceholderLosesTheTRPrefixAfterTheFirstText() {
         let s = run(listening(modes: [TranslationMode(bundleID: "app", target: nil)]),
                     [.textRecognized(confirmed: "", volatile: "", speechHeard: 2)])
-        XCTAssertEqual(s.1, [.markedTextShown("…")])
+        XCTAssertEqual(s.1, [.markedTextShown("…", committable: false)])
     }
 
     func testOffRemovesTheModeAndEndsTranslation() {
@@ -235,7 +235,7 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertTrue(s.dictation?.rejected ?? false)
         XCTAssertNil(s.dictation?.translateTo)
         let (n, fx) = reduce(s, .textRecognized(confirmed: "Diva is", volatile: " great", speechHeard: 3))
-        XCTAssertEqual(fx, [.markedTextShown("Diva is great")])
+        XCTAssertEqual(fx, [.markedTextShown("Diva is great", committable: false)])
         XCTAssertEqual(n.dictation?.committed, "")
         // focus leaves: the marked text is not committed
         XCTAssertEqual(reduce(n, .focusLeft).1, [.inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
@@ -248,6 +248,14 @@ final class TranslationRulesTests: XCTestCase {
         let end = reduce(t, .finalTextRecognized(rest: "Diva is great"))
         XCTAssertNil(end.0.dictation)
         XCTAssertEqual(end.1, [.markedTextRemoved, .inputSourceRestored("de"), .keyPressed(.return)])
+    }
+
+    func testOnlyRealTextIsCommittableAndTheMarkSaysSo() {
+        // the translation is text; its placeholder and a rejected dictation's words are not
+        let t = run(listening(), [.voiceCommandHeard(.once, language: "fr")]).0
+        XCTAssertEqual(reduce(t, .translationReady("Bonjour")).1, [.markedTextShown("Bonjour")])
+        XCTAssertEqual(reduce(t, .translationReady("")).1, [.markedTextShown("FR …", committable: false)])
+        XCTAssertEqual(reduce(listening(), .textRecognized(confirmed: "", volatile: " hi", speechHeard: 2)).1, [.markedTextShown(" hi")])
     }
 
     func testRejectionAlsoCountsAtStop() {
@@ -281,7 +289,7 @@ final class TranslationRulesTests: XCTestCase {
         var (n, fx) = reduce(s, .translationReady("Bonjour"))
         XCTAssertEqual(fx, [.markedTextShown("Bonjour")])
         (n, fx) = reduce(n, .translationReady(""))
-        XCTAssertEqual(fx, [.markedTextShown("FR …")])
+        XCTAssertEqual(fx, [.markedTextShown("FR …", committable: false)])
         XCTAssertEqual(n.dictation?.marked, "…")
         XCTAssertEqual(reduce(listening(), .translationReady("x")).1, [])
     }
