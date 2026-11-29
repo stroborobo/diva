@@ -18,7 +18,7 @@ actor Translator {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let sourceCode = NLLanguageRecognizer.dominantLanguage(for: trimmed)?.rawValue ?? "en"
-        if sourceCode.hasPrefix(target) { return trimmed }
+        if sourceCode.prefix(2) == target.prefix(2) { return trimmed }
         let source = Locale.Language(identifier: sourceCode)
         let to = Locale.Language(identifier: target)
         let key = "\(sourceCode)>\(target)"

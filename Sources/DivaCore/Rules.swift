@@ -64,8 +64,10 @@ public struct Dictation: Equatable, Sendable {
     public var previousInputSource: String
     public var committed: String
     public var marked: String
-    /// The target language once the keyword was heard; nil: no translation.
+    /// The target language of this dictation; nil: no translation.
     public var translateTo: String?
+    /// Keyword mode of the app, and no language heard yet: the placeholder reads "TR …".
+    public var awaitingLanguage = false
 }
 
 public struct AppState: Equatable, Sendable {
@@ -78,6 +80,8 @@ public struct AppState: Equatable, Sendable {
     public var quitting = false
     public var profiles: [Profile] = []
     public var dictation: Dictation?
+    /// Translation modes per app, in memory only.
+    public var modes: [TranslationMode] = []
 
     public init(ownBundleID: String, profiles: [Profile] = []) {
         self.ownBundleID = ownBundleID
@@ -102,8 +106,11 @@ public enum Event: Equatable, Sendable {
     /// and noise don't count).
     case textRecognized(confirmed: String, volatile: String, speechHeard: Double)
     case finalTextRecognized(rest: String)
-    /// The recognition layer found the keyword in the first shown text.
-    case translationKeywordHeard
+    /// The recognition layer found a voice command in the first shown text.
+    case voiceCommandHeard(TranslationCommand, language: String?)
+    case voiceCommandNotUnderstood
+    /// Keyword mode: a language name starts the first shown text.
+    case translationKeywordHeard(language: String)
     case translationReady(String)
     case finalTranslationReady(String)
     case translationFailed(String)
@@ -126,6 +133,7 @@ public enum Effect: Equatable, Sendable {
     case appReactivationRequested(bundleID: String, Reactivation)
     case listeningStarted(language: String?)
     case warningTonePlayed
+    case commandTonePlayed
     case dictationRefused(RefuseReason)
     case textCommittedIntoField(String)
     case markedTextShown(String)
@@ -168,6 +176,24 @@ extension AppState {
         if !inputSourceReady { return .noInputSource }
         if (profile?.pressesKeys ?? false) && !accessibility { return .noAccessibility }
         return nil
+    }
+}
+
+extension Dictation {
+    /// What the field shows while nothing is marked: "…", with the mode in front.
+    var placeholder: String {
+        if let target = translateTo { return "\(Languages.display(target)) \(listeningMark)" }
+        return awaitingLanguage ? "TR \(listeningMark)" : listeningMark
+    }
+}
+
+extension AppState {
+    mutating func setMode(_ bundleID: String?, target: String?) {
+        if let i = modes.firstIndex(where: { $0.bundleID == bundleID }) {
+            modes[i].target = target
+        } else {
+            modes.append(TranslationMode(bundleID: bundleID, target: target))
+        }
     }
 }
 
@@ -229,13 +255,15 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
             break
         }
         let profile = s.profile(for: target)
+        let mode = s.modes.first { $0.bundleID == target }
         if let reason = s.refusal(for: profile) {
             fx += [.warningTonePlayed, .dictationRefused(reason)]
             break
         }
         s.dictation = Dictation(targetBundleID: target, language: profile?.language,
                                 status: .starting, previousInputSource: active,
-                                committed: "", marked: "", translateTo: nil)
+                                committed: "", marked: "", translateTo: mode?.target,
+                                awaitingLanguage: mode != nil && mode?.target == nil)
         if let key = profile?.keyBeforeStart, key != .none { fx.append(.keyPressed(key)) }
         fx.append(.inputSourceSwitchedToDiva)
         if let profile, profile.reactivateAfterSwitch != .never {
@@ -253,7 +281,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         } else if hasField {
             s.dictation?.status = .listening
             s.dictation?.marked = listeningMark
-            fx += [.markedTextShown(listeningMark), .listeningStarted(language: d.language)]
+            fx += [.markedTextShown(d.placeholder), .listeningStarted(language: d.language)]
         } else {
             s.dictation = nil
             fx += [.inputSourceRestored(d.previousInputSource), .warningTonePlayed,
@@ -269,8 +297,10 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
             break
         }
         guard speechHeard >= firstTextAfterSpeech else { break }
+        // The first text that reaches the rules was checked: no language is coming.
+        d.awaitingLanguage = false
         // Whenever nothing is marked, the "…" says Diva still listens.
-        let shown = volatile.isEmpty ? listeningMark : volatile
+        let shown = volatile.isEmpty ? d.placeholder : volatile
         // Text in the field is never taken back: a confirmed text that does
         // not extend the committed one commits nothing.
         if confirmed.count > d.committed.count, confirmed.hasPrefix(d.committed) {
@@ -281,15 +311,37 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         fx.append(.markedTextShown(shown))
         s.dictation = d
 
-    case .translationKeywordHeard:
-        guard let d = s.dictation, d.status == .listening, d.translateTo == nil, d.committed.isEmpty else { break }
-        s.dictation?.translateTo = translationTarget
+    case let .voiceCommandHeard(command, language):
+        // Also while committing: a dictation too short for the first-text check is checked at stop.
+        guard var d = s.dictation, d.status != .starting, d.committed.isEmpty else { break }
+        if command == .once || command == .always, language == nil { break }
+        fx.append(.commandTonePlayed)
+        d.awaitingLanguage = false
+        let target: String? = (command == .once || command == .always) ? language : nil
+        switch command {
+        case .once: break
+        case .always, .keywordsOn: s.setMode(d.targetBundleID, target: target)
+        case .off: s.modes.removeAll { $0.bundleID == d.targetBundleID }
+        }
+        d.translateTo = target
+        s.dictation = d
+
+    case .voiceCommandNotUnderstood:
+        guard s.dictation != nil, s.dictation?.status != .starting else { break }
+        s.dictation?.awaitingLanguage = false
+        fx.append(.warningTonePlayed)
+
+    case let .translationKeywordHeard(language):
+        guard var d = s.dictation, d.status != .starting, d.committed.isEmpty,
+              s.modes.contains(where: { $0.bundleID == d.targetBundleID && $0.target == nil }) else { break }
+        d.translateTo = language
+        d.awaitingLanguage = false
+        s.dictation = d
 
     case let .translationReady(translated):
         guard var d = s.dictation, d.status == .listening, d.translateTo != nil else { break }
-        let shown = translated.isEmpty ? listeningMark : translated
-        d.marked = shown
-        fx.append(.markedTextShown(shown))
+        d.marked = translated.isEmpty ? listeningMark : translated
+        fx.append(.markedTextShown(translated.isEmpty ? d.placeholder : translated))
         s.dictation = d
 
     case let .translationFailed(reason):

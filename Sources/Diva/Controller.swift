@@ -38,8 +38,8 @@ final class Controller: ObservableObject {
     /// Marked text goes out on every decode: a down input method logs once.
     private var markFailures = FirstFailureOnly()
     private let translator = Translator()
-    /// The keyword check of the running dictation (recognition layer).
-    private var keyword = KeywordGate()
+    /// The command and keyword check of the running dictation (recognition layer).
+    private var gate = VoiceGate(keywordMode: false)
     /// One live translation runs at a time; the newest request waits for it
     /// (the translation of a growing sentence only needs its latest state).
     private var translationRunning: Task<Void, Never>?
@@ -204,6 +204,7 @@ final class Controller: ObservableObject {
         case .inputSourceSwitchedToDiva: await switchToDiva()
         case let .appReactivationRequested(id, mode): await reactivate(id, mode)
         case let .listeningStarted(language): await startListening(language: language)
+        case .commandTonePlayed: NSSound(named: "Tink")?.play()
         case .warningTonePlayed: (NSSound(named: "Basso") ?? NSSound(named: "Funk"))?.play()
         case .dictationRefused: break
         case let .textCommittedIntoField(text):
@@ -251,7 +252,7 @@ final class Controller: ObservableObject {
         dictationStart = Date()
         dictationLanguage = language
         markFailures = FirstFailureOnly()
-        keyword = KeywordGate()
+        gate = VoiceGate(keywordMode: state.dictation?.awaitingLanguage ?? false)
         dictationID += 1
         do {
             try await recognizer.start(language: language) { [weak self] confirmed, marked, heard in
@@ -264,16 +265,29 @@ final class Controller: ObservableObject {
         }
     }
 
-    /// The recognition layer: the keyword is looked for in the first shown text
-    /// and never reaches the rules as text.
+    /// The recognition layer: commands and the keyword are looked for in the
+    /// first shown text and never reach the rules as text.
     private func recognized(_ confirmed: String, _ marked: String, _ heard: Double) {
         guard state.dictation?.status == .listening else { return }
-        let r = keyword.filter(confirmed: confirmed, volatile: marked, speechHeard: heard)
-        if r.keywordHeard {
-            log("keyword heard \(sinceHotkey): translating into \(translationTarget)")
-            send(.translationKeywordHeard)
-        }
+        let r = gate.filter(confirmed: confirmed, volatile: marked, speechHeard: heard)
+        if r.hold { return }
+        report(r.found)
         send(.textRecognized(confirmed: r.confirmed, volatile: r.volatile, speechHeard: heard))
+    }
+
+    private func report(_ found: VoiceGate.Found?) {
+        switch found {
+        case let .command(command, language)?:
+            log("voice command \(command) \(sinceHotkey)\(language.map { ", language \($0)" } ?? "")")
+            send(.voiceCommandHeard(command, language: language))
+        case .notUnderstood?:
+            log("voice command not understood \(sinceHotkey)")
+            send(.voiceCommandNotUnderstood)
+        case let .keyword(language)?:
+            log("language keyword \(sinceHotkey): translating into \(language)")
+            send(.translationKeywordHeard(language: language))
+        case nil: break
+        }
     }
 
     private func translationFailed(_ error: Error) {
@@ -304,7 +318,8 @@ final class Controller: ObservableObject {
         let committed = committedSoFar
         Task {
             let (heardText, summary) = await recognizer.finish()
-            let all = keyword.stripped(heardText)
+            report(gate.finish(heardText))
+            let all = gate.stripped(heardText)
             await translationRunning?.value
             // Read after the wait: a live translation that failed meanwhile
             // has ended the translation, and the rest is committed untranslated.

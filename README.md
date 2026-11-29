@@ -52,8 +52,8 @@ timer, the way live dictation would. `make -C probe/ime-spike install`, then add
 ## Diva
 
 Menu bar app with a thin input method inside; dictation with live text in
-the focused field. Built from spec 0.2.0, source commit
-`bcd77780bbcb99b9193ee75842f48d39fed6a7b7` (`spec/SOURCE.md`).
+the focused field. Built from spec 0.3.0, source commit
+`8cf2cca884f015951f10a5114039a6c542b2f014` (`spec/SOURCE.md`).
 
 ```sh
 make test      # rules and profile file (swift test)
@@ -81,16 +81,27 @@ settings), `Sources/DivaIME` (input method). Diva copies `DivaIME.app` to
 
 ## Translation
 
-Say "French" (or "Französisch") first in a dictation and Diva translates it
-live into French with Apple's on-device Translation framework; the keyword
-itself is dropped, and the translation stands as marked text and is committed
-at stop. The language data (French, and the language you speak) must be added
-in System Settings → General → Language & Region → Translation Languages;
-without it Diva plays the warning tone and dictates untranslated.
+Voice commands, said first in a dictation (checked only in the first text
+shown; "Diva" is the wake word, "please" and punctuation don't matter):
+
+- "Diva, translate to French" translates this dictation; "Diva, always
+  translate to French" (also "keep translating…", "switch to French") turns
+  French on for the app you are dictating into.
+- "Diva, translation on" switches that app to keyword mode: a language name as
+  the first word ("Spanish, …") translates that dictation. "Diva, translation
+  off" ends any mode of the app.
+- Modes live in memory (gone after a restart) and per app. A command tone
+  (Tink) confirms a command; the warning tone says "Diva …" was no command.
+  The placeholder reads "FR …" while translating, "TR …" in keyword mode.
+
+The translation runs on the Mac with Apple's Translation framework; the
+languages (French, and the language you speak) must be added in System
+Settings → General → Language & Region → Translation Languages, else Diva
+plays the warning tone and dictates untranslated.
 
 ## Status
 
-Spec 0.2.0 built; see the newest file in `reports/` for what was tried and
+Spec 0.3.0 built; see the newest file in `reports/` for what was tried and
 what is still to check by hand (World of Warcraft with Telekin).
 `asr-bench` and `probe/ime-spike` are the experiments that led to it.
 
@@ -107,7 +118,9 @@ what is still to check by hand (World of Warcraft with Telekin).
 - Translation: `TranslationSession(installedSource:target:)` (macOS 26, no
   view needed, `probe/translation`); the source language comes from
   `NLLanguageRecognizer`. One live translation runs at a time, the newest
-  text waits (about 0.1-0.5 s each); after a failed live translation the next
+  text waits (about 0.1-0.5 s each); `VoiceGate` holds every recognition back
+  until the first one that can be checked (1.5 s of speech, and not a start
+  that could still grow into a command); after a failed live translation the next
   recognition is shown untranslated.
 - Hotkey: Carbon `RegisterEventHotKey` for ⇧F12 (no permission needed).
 - The recognizer windows the audio itself (spec Technique; `probe/windowed`):

@@ -1,69 +1,240 @@
-// The spoken keyword that makes a dictation translate (spec 0.2.0).
+// Voice commands and the translation keyword (spec 0.3.0), recognised in the
+// first shown text of a dictation. Pure text work: no recogniser, no macOS.
 import Foundation
 
-/// The language a dictation is translated into after the keyword (`translation_target`).
-public let translationTarget = "fr"
+public enum TranslationCommand: Equatable, Sendable { case once, always, keywordsOn, off }
 
-/// Checks the first shown text of one dictation for the keyword and keeps it
-/// out of every recognition after that.
-public struct KeywordGate: Sendable {
+/// A translation mode, switched on by a voice command and valid in one app
+/// only; held in memory.
+public struct TranslationMode: Equatable, Sendable {
+    public var bundleID: String?
+    /// Fixed target language; nil: keyword mode (a language name at the start decides).
+    public var target: String?
+
+    public init(bundleID: String?, target: String?) {
+        self.bundleID = bundleID
+        self.target = target
+    }
+}
+
+/// English language names to the codes of Apple's Translation framework.
+public enum Languages {
+    public static let codes: [String: String] = [
+        "arabic": "ar", "chinese": "zh-Hans", "dutch": "nl", "english": "en", "french": "fr",
+        "german": "de", "hindi": "hi", "indonesian": "id", "italian": "it", "japanese": "ja",
+        "korean": "ko", "polish": "pl", "portuguese": "pt", "russian": "ru", "spanish": "es",
+        "thai": "th", "turkish": "tr", "ukrainian": "uk", "vietnamese": "vi",
+    ]
+
+    /// "FR" for "fr", "ZH" for "zh-Hans": what the placeholder shows.
+    public static func display(_ code: String) -> String {
+        String(code.prefix { $0 != "-" }).uppercased()
+    }
+}
+
+/// The wake word "Diva" plus a translation phrase, as a small grammar.
+public enum VoiceCommand {
+    public enum Parse: Equatable, Sendable {
+        /// The text does not start with the wake word.
+        case notCommand
+        /// The wake word and a start that could still grow into a command.
+        case incomplete
+        /// The wake word and something that is no command (or an unknown language).
+        case notUnderstood
+        /// `rest` is the text after the command words: the dictation.
+        case command(TranslationCommand, language: String?, rest: String)
+    }
+
+    /// The wake word as the recognizer writes it; the build adds the forms it sees.
+    static let wakeWords: Set<String> = ["diva", "deva", "diwa", "diba", "dewa", "deewa", "dieva"]
+
+    struct Token { var word: String; var end: String.Index }
+
+    /// Runs of letters, lowercased; "into" counts as "to", "please" is dropped.
+    static func tokens(_ text: String) -> [Token] {
+        var result: [Token] = []
+        var i = text.startIndex
+        while i < text.endIndex {
+            guard text[i].isLetter else { i = text.index(after: i); continue }
+            var j = i
+            while j < text.endIndex, text[j].isLetter { j = text.index(after: j) }
+            var word = text[i..<j].lowercased()
+            if word == "into" { word = "to" }
+            result.append(Token(word: word, end: j))
+            i = j
+        }
+        return result
+    }
+
+    private enum Slot { case word([String]), language }
+    private static let translate: Slot = .word(["translate", "translating", "translation", "translates"])
+    private static func w(_ words: String...) -> Slot { .word(words) }
+
+    private static let patterns: [(TranslationCommand, [Slot])] = [
+        (.once, [translate, .word(["this", "that", "it"]), w("to"), .language]),
+        (.once, [translate, w("to"), .language]),
+        (.once, [w("in"), .language]),
+        (.always, [w("always"), translate, w("to"), .language]),
+        (.always, [translate, w("everything"), w("to"), .language]),
+        (.always, [w("keep"), translate, w("to"), .language]),
+        (.always, [w("from"), w("now"), w("on"), translate, w("to"), .language]),
+        (.always, [w("switch"), w("to"), .language]),
+        (.keywordsOn, [translate, w("on")]),
+        (.keywordsOn, [w("turn"), w("on"), translate]),
+        (.keywordsOn, [w("turn"), translate, w("on")]),
+        (.keywordsOn, [w("start"), translate]),
+        (.keywordsOn, [w("enable"), translate]),
+        (.off, [translate, w("off")]),
+        (.off, [w("turn"), w("off"), translate]),
+        (.off, [w("turn"), translate, w("off")]),
+        (.off, [w("stop"), translate]),
+        (.off, [translate, w("stop")]),
+        (.off, [w("disable"), translate]),
+        (.off, [w("no"), w("more"), translate]),
+    ]
+
+    private enum Match { case complete(language: String?, used: Int), prefix, none }
+
+    /// The last word heard may be unfinished ("trans"): it could still grow into one of the options.
+    private static func growing(_ word: String, in options: [String], last: Bool) -> Bool {
+        last && options.contains { $0.hasPrefix(word) }
+    }
+
+    private static func match(_ slots: [Slot], _ words: ArraySlice<Token>) -> Match {
+        var language: String?
+        for (n, slot) in slots.enumerated() {
+            guard n < words.count else { return .prefix }
+            let word = words[words.startIndex + n].word
+            switch slot {
+            case let .word(options):
+                if !options.contains(word) { return growing(word, in: options, last: n == words.count - 1) ? .prefix : .none }
+            case .language:
+                guard let code = Languages.codes[word] else {
+                    return growing(word, in: Array(Languages.codes.keys), last: n == words.count - 1) ? .prefix : .none
+                }
+                language = code
+            }
+        }
+        return .complete(language: language, used: slots.count)
+    }
+
+    /// What follows `end`, without the blanks and punctuation that join it to the command.
+    /// A "please" right after the command belongs to it.
+    static func rest(of text: String, after end: String.Index) -> String {
+        var tail = text[end...]
+        let lead = tail.prefix { !$0.isLetter }
+        let afterLead = tail.dropFirst(lead.count)
+        let word = afterLead.prefix { $0.isLetter }
+        if lead.allSatisfy({ $0.isWhitespace || $0.isPunctuation }), word.lowercased() == "please" {
+            tail = afterLead.dropFirst(word.count)
+        }
+        return String(tail.drop { $0.isWhitespace || $0.isPunctuation })
+    }
+
+    public static func parse(_ text: String) -> Parse {
+        let all = tokens(text).filter { $0.word != "please" }
+        guard let first = all.first, wakeWords.contains(first.word) else { return .notCommand }
+        let words = all.dropFirst()
+        guard !words.isEmpty else { return .incomplete }
+        var couldGrow = false
+        for (command, slots) in patterns {
+            switch match(slots, words) {
+            case let .complete(language, used):
+                let end = words[words.startIndex + used - 1].end
+                return .command(command, language: language, rest: rest(of: text, after: end))
+            case .prefix: couldGrow = true
+            case .none: break
+            }
+        }
+        return couldGrow ? .incomplete : .notUnderstood
+    }
+
+    /// A language name as the first word (keyword mode): its code and the rest.
+    public static func keyword(_ text: String) -> (language: String, rest: String)? {
+        guard let first = tokens(text).first, let code = Languages.codes[first.word] else { return nil }
+        return (code, String(text[first.end...].drop { $0.isWhitespace || $0.isPunctuation }))
+    }
+}
+
+/// Checks the first shown text of one dictation for a command or keyword and
+/// keeps those words out of every recognition after that.
+public struct VoiceGate: Sendable {
+    public enum Found: Equatable, Sendable {
+        case command(TranslationCommand, language: String?)
+        case notUnderstood
+        case keyword(language: String)
+    }
+
     public struct Result: Equatable, Sendable {
         public var confirmed: String
         public var volatile: String
-        /// True only for the recognition that carried the keyword.
-        public var keywordHeard: Bool
+        public var found: Found?
+        /// The text could still grow into a command, or is not the first shown text yet: show nothing.
+        public var hold: Bool
     }
 
+    private enum Strip { case none, command, keyword }
+
+    private let keywordMode: Bool
     private var checked = false
-    private var heard = false
+    private var stripping = Strip.none
 
-    public init() {}
+    public init(keywordMode: Bool) { self.keywordMode = keywordMode }
 
-    static let keywords = ["french", "französisch"]
-
-    /// The text after a leading keyword, or nil without one. The keyword is a
-    /// whole word; whitespace and punctuation after it go too.
-    static func afterKeyword(_ text: String) -> String? {
-        let body = text.drop { $0.isWhitespace }
-        guard let word = keywords.first(where: { body.lowercased().hasPrefix($0) }) else { return nil }
-        let rest = body.dropFirst(word.count)
-        if let next = rest.first, next.isLetter || next.isNumber { return nil }
-        return String(rest.drop { $0.isWhitespace || $0.isPunctuation })
+    private func analyse(_ text: String) -> (found: Found?, rest: String?, hold: Bool, strip: Strip) {
+        switch VoiceCommand.parse(text) {
+        case .incomplete: return (nil, nil, true, .none)
+        case .notUnderstood: return (.notUnderstood, nil, false, .none)
+        case let .command(c, l, rest): return (.command(c, language: l), rest, false, .command)
+        case .notCommand:
+            if keywordMode, let k = VoiceCommand.keyword(text) { return (.keyword(language: k.language), k.rest, false, .keyword) }
+            return (nil, nil, false, .none)
+        }
     }
 
-    /// `speechHeard` as in the spec's TextRecognized. Only the first text that
-    /// would be shown is checked; later texts lose the keyword only if it was found.
+    /// `speechHeard` as in the spec's TextRecognized.
     public mutating func filter(confirmed: String, volatile: String, speechHeard: Double) -> Result {
-        if !heard {
-            let all = confirmed + volatile
-            // Not yet a first shown text: too little speech, or nothing but blanks.
-            guard !checked, speechHeard >= firstTextAfterSpeech, !all.allSatisfy(\.isWhitespace) else {
-                return Result(confirmed: confirmed, volatile: volatile, keywordHeard: false)
-            }
-            checked = true
-            heard = Self.afterKeyword(all) != nil
-            guard heard else { return Result(confirmed: confirmed, volatile: volatile, keywordHeard: false) }
-            return split(confirmed, volatile, keywordHeard: true)
-        }
-        return split(confirmed, volatile, keywordHeard: false)
-    }
-
-    /// `text` without the keyword once it was heard; unchanged before, or when the
-    /// recognizer no longer starts with it.
-    public func stripped(_ text: String) -> String {
-        heard ? (Self.afterKeyword(text) ?? text) : text
-    }
-
-    private func split(_ confirmed: String, _ volatile: String, keywordHeard: Bool) -> Result {
         let all = confirmed + volatile
-        guard let rest = KeywordGate.afterKeyword(all) else {
-            return Result(confirmed: confirmed, volatile: volatile, keywordHeard: keywordHeard)
+        if stripping != .none { return split(confirmed, volatile, rest: stripped(all), found: nil) }
+        guard !checked else { return Result(confirmed: confirmed, volatile: volatile, found: nil, hold: false) }
+        guard speechHeard >= firstTextAfterSpeech, !all.allSatisfy(\.isWhitespace) else {
+            return Result(confirmed: confirmed, volatile: volatile, found: nil, hold: true)
         }
-        let cut = all.count - rest.count
+        let a = analyse(all)
+        if a.hold { return Result(confirmed: confirmed, volatile: volatile, found: nil, hold: true) }
+        checked = true
+        stripping = a.strip
+        return split(confirmed, volatile, rest: a.rest ?? all, found: a.found)
+    }
+
+    /// At stop the final text decides when nothing was checked yet; a start
+    /// that could still have grown is no command.
+    public mutating func finish(_ text: String) -> Found? {
+        guard !checked, !text.allSatisfy(\.isWhitespace) else { return nil }
+        checked = true
+        let a = analyse(text)
+        if a.hold { return .notUnderstood }
+        stripping = a.strip
+        return a.found
+    }
+
+    /// `text` without the command words or keyword once they were found.
+    public func stripped(_ text: String) -> String {
+        switch stripping {
+        case .none: return text
+        case .command:
+            if case let .command(_, _, rest) = VoiceCommand.parse(text) { return rest }
+            return text
+        case .keyword: return VoiceCommand.keyword(text)?.rest ?? text
+        }
+    }
+
+    private func split(_ confirmed: String, _ volatile: String, rest: String, found: Found?) -> Result {
+        let all = confirmed + volatile
+        let cut = max(0, all.count - rest.count)
         let fromConfirmed = min(cut, confirmed.count)
         return Result(confirmed: String(confirmed.dropFirst(fromConfirmed)),
-                      volatile: String(volatile.dropFirst(cut - fromConfirmed)),
-                      keywordHeard: keywordHeard)
+                      volatile: String(volatile.dropFirst(cut - fromConfirmed)), found: found, hold: false)
     }
 }
 

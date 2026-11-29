@@ -1,132 +1,254 @@
 import XCTest
 @testable import DivaCore
 
-final class TranslationTests: XCTestCase {
-    private func gate(_ confirmed: String, _ volatile: String, heard: Double = 2) -> (KeywordGate.Result, KeywordGate) {
-        var g = KeywordGate()
-        return (g.filter(confirmed: confirmed, volatile: volatile, speechHeard: heard), g)
+final class VoiceCommandTests: XCTestCase {
+    private func command(_ text: String) -> (TranslationCommand, String?, String)? {
+        if case let .command(c, l, r) = VoiceCommand.parse(text) { return (c, l, r) }
+        return nil
     }
 
-    func testKeywordsInAnyCaseWithPunctuation() {
-        for (said, rest) in [("French hello there", "hello there"), ("french, hello there", "hello there"),
-                             ("FRENCH. Hello there", "Hello there"), ("Französisch: hello there", "hello there"),
-                             ("  französisch hello there", "hello there"), ("French - hello there", "hello there")] {
-            let (r, _) = gate("", said)
-            XCTAssertTrue(r.keywordHeard, said)
-            XCTAssertEqual(r.confirmed + r.volatile, rest, said)
+    func testTheCommandsInTheirVariants() {
+        let cases: [(String, TranslationCommand, String?)] = [
+            ("Diva, translate to French.", .once, "fr"),
+            ("diva translate this into Spanish", .once, "es"),
+            ("Diva, in German", .once, "de"),
+            ("Diva, please translate to French", .once, "fr"),
+            ("Diva, always translate to Japanese", .always, "ja"),
+            ("Diva, translate everything to French", .always, "fr"),
+            ("Diva, keep translating to French", .always, "fr"),
+            ("Diva, from now on translate to French", .always, "fr"),
+            ("Diva, switch to Italian", .always, "it"),
+            ("Diva, translation on", .keywordsOn, nil),
+            ("Diva, turn on translation", .keywordsOn, nil),
+            ("Diva, turn translation on", .keywordsOn, nil),
+            ("Diva, start translating", .keywordsOn, nil),
+            ("Diva, enable translation", .keywordsOn, nil),
+            ("Diva, translation off", .off, nil),
+            ("Diva, turn off translation", .off, nil),
+            ("Diva, turn translation off", .off, nil),
+            ("Diva, stop translating", .off, nil),
+            ("Diva, translation stop", .off, nil),
+            ("Diva, disable translation", .off, nil),
+            ("Diva, no more translation", .off, nil),
+            ("Deva, translate to French", .once, "fr"),
+            ("Diwa. Translate to French", .once, "fr"),
+        ]
+        for (said, c, l) in cases {
+            let r = command(said)
+            XCTAssertEqual(r?.0, c, said)
+            XCTAssertEqual(r?.1, l, said)
+            XCTAssertEqual(r?.2, "", said)
         }
     }
 
-    func testKeywordOnlyLeavesNothing() {
-        let (r, _) = gate("", " French")
-        XCTAssertTrue(r.keywordHeard)
-        XCTAssertEqual(r.confirmed + r.volatile, "")
+    func testTheTextAfterTheCommandIsTheDictation() {
+        XCTAssertEqual(command("Diva, translate to French. Hello there")?.2, "Hello there")
+        XCTAssertEqual(command("Diva, translate to French please, hello")?.2, "hello")
+        XCTAssertEqual(command("Diva, translation off and so on")?.2, "and so on")
     }
 
-    func testKeywordSplitAcrossConfirmedAndVolatile() {
-        let (r, _) = gate("French", " guten Tag")
-        XCTAssertTrue(r.keywordHeard)
-        XCTAssertEqual(r.confirmed, "")
-        XCTAssertEqual(r.volatile, "guten Tag")
-    }
-
-    func testOnlyAWholeWordCounts() {
-        for said in ["Frenchman is here", "Frenchs", "I said French", "Fr"] {
-            let (r, _) = gate("", said)
-            XCTAssertFalse(r.keywordHeard, said)
-            XCTAssertEqual(r.volatile, said)
+    func testWithoutTheWakeWordNothingIsACommand() {
+        for said in ["French, hello", "translate to French", "Divan, translate to French", "Hello Diva"] {
+            XCTAssertEqual(VoiceCommand.parse(said), .notCommand, said)
         }
     }
 
-    func testOnlyTheFirstShownTextIsChecked() {
-        var g = KeywordGate()
-        // Too little speech, or no text yet: not checked.
-        XCTAssertFalse(g.filter(confirmed: "", volatile: "French hi", speechHeard: 1.0).keywordHeard)
-        XCTAssertFalse(g.filter(confirmed: "", volatile: "", speechHeard: 2).keywordHeard)
-        // The first shown text has no keyword; a later one does: untranslated.
-        XCTAssertFalse(g.filter(confirmed: "", volatile: " Hello", speechHeard: 2).keywordHeard)
-        let r = g.filter(confirmed: "", volatile: " Hello French", speechHeard: 3)
-        XCTAssertFalse(r.keywordHeard)
-        XCTAssertEqual(r.volatile, " Hello French")
-        XCTAssertFalse(g.filter(confirmed: "French x", volatile: "", speechHeard: 4).keywordHeard)
-    }
-
-    func testKeywordStaysOutOfLaterRecognitions() {
-        var g = KeywordGate()
-        XCTAssertTrue(g.filter(confirmed: "", volatile: "French guten", speechHeard: 2).keywordHeard)
-        let r = g.filter(confirmed: "French guten Tag", volatile: " zusammen", speechHeard: 3)
-        XCTAssertFalse(r.keywordHeard)
-        XCTAssertEqual(r.confirmed, "guten Tag")
-        XCTAssertEqual(r.volatile, " zusammen")
-        XCTAssertEqual(g.stripped("French guten Tag zusammen"), "guten Tag zusammen")
-    }
-
-    func testStrippedLeavesTextAloneWithoutKeyword() {
-        var g = KeywordGate()
-        _ = g.filter(confirmed: "", volatile: "Hello", speechHeard: 2)
-        XCTAssertEqual(g.stripped("Hello French"), "Hello French")
-    }
-
-    // MARK: rules
-
-    private func listening() -> AppState {
-        var s = AppState(ownBundleID: "me")
-        s.model = .ready; s.microphone = .granted; s.inputSourceReady = true
-        for e: Event in [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)] {
-            s = reduce(s, e).0
+    func testAStartThatCouldGrowWaits() {
+        for said in ["Diva", "Diva,", "Diva, trans", "Diva, translate", "Diva, translate to", "Diva, always translate",
+                     "Diva, turn", "Diva, from now on translate to", "Diva, no more"] {
+            XCTAssertEqual(VoiceCommand.parse(said), .incomplete, said)
         }
+    }
+
+    func testUnknownThingsAreNotUnderstood() {
+        for said in ["Diva is great", "Diva, translate to Klingon", "Diva, dance", "Diva, in the morning"] {
+            XCTAssertEqual(VoiceCommand.parse(said), .notUnderstood, said)
+        }
+    }
+
+    func testKeywordIsAWholeLanguageNameFirst() {
+        XCTAssertEqual(VoiceCommand.keyword("French, guten Tag")?.language, "fr")
+        XCTAssertEqual(VoiceCommand.keyword("French, guten Tag")?.rest, "guten Tag")
+        XCTAssertEqual(VoiceCommand.keyword("  german hello")?.language, "de")
+        XCTAssertNil(VoiceCommand.keyword("Frenchman is here"))
+        XCTAssertNil(VoiceCommand.keyword("I said French"))
+    }
+}
+
+final class VoiceGateTests: XCTestCase {
+    func testCommandOnlyOnTheFirstShownTextAndItsWordsStayOut() {
+        var g = VoiceGate(keywordMode: false)
+        // too little speech, or blank: held
+        XCTAssertTrue(g.filter(confirmed: "", volatile: "Diva, translate", speechHeard: 1).hold)
+        XCTAssertTrue(g.filter(confirmed: "", volatile: " ", speechHeard: 2).hold)
+        // could still grow: held
+        XCTAssertTrue(g.filter(confirmed: "", volatile: "Diva, translate to", speechHeard: 2).hold)
+        let r = g.filter(confirmed: "", volatile: "Diva, translate to French and so", speechHeard: 3)
+        XCTAssertEqual(r.found, .command(.once, language: "fr"))
+        XCTAssertEqual(r.volatile, "and so")
+        let later = g.filter(confirmed: "Diva, translate to French and so", volatile: " on", speechHeard: 4)
+        XCTAssertNil(later.found)
+        XCTAssertEqual(later.confirmed, "and so")
+        XCTAssertEqual(later.volatile, " on")
+    }
+
+    func testPlainTextPassesAndIsNeverCheckedAgain() {
+        var g = VoiceGate(keywordMode: false)
+        let r = g.filter(confirmed: "", volatile: "Hello", speechHeard: 2)
+        XCTAssertFalse(r.hold)
+        XCTAssertNil(r.found)
+        XCTAssertNil(g.filter(confirmed: "", volatile: "Diva, translation off", speechHeard: 3).found)
+    }
+
+    func testNotUnderstoodKeepsTheWords() {
+        var g = VoiceGate(keywordMode: false)
+        let r = g.filter(confirmed: "", volatile: "Diva is great", speechHeard: 2)
+        XCTAssertEqual(r.found, .notUnderstood)
+        XCTAssertEqual(r.volatile, "Diva is great")
+        XCTAssertEqual(g.stripped("Diva is great, really"), "Diva is great, really")
+    }
+
+    func testKeywordOnlyInKeywordMode() {
+        var plain = VoiceGate(keywordMode: false)
+        XCTAssertNil(plain.filter(confirmed: "", volatile: "French hello", speechHeard: 2).found)
+        var mode = VoiceGate(keywordMode: true)
+        let r = mode.filter(confirmed: "", volatile: "French, hello", speechHeard: 2)
+        XCTAssertEqual(r.found, .keyword(language: "fr"))
+        XCTAssertEqual(r.volatile, "hello")
+        XCTAssertEqual(mode.stripped("French, hello there"), "hello there")
+    }
+
+    func testTheFinalTextDecidesWhenNothingWasChecked() {
+        var short = VoiceGate(keywordMode: false)
+        XCTAssertEqual(short.finish("Diva, translation off"), .command(.off, language: nil))
+        var growing = VoiceGate(keywordMode: false)
+        XCTAssertTrue(growing.filter(confirmed: "", volatile: "Diva, trans", speechHeard: 2).hold)
+        XCTAssertEqual(growing.finish("Diva, trans"), .notUnderstood)
+        XCTAssertEqual(growing.stripped("Diva, trans"), "Diva, trans")
+        var done = VoiceGate(keywordMode: false)
+        _ = done.filter(confirmed: "", volatile: "Hello", speechHeard: 2)
+        XCTAssertNil(done.finish("Hello"))
+    }
+}
+
+final class TranslationRulesTests: XCTestCase {
+    private func ready(modes: [TranslationMode] = [], profiles: [Profile] = []) -> AppState {
+        var s = AppState(ownBundleID: "me", profiles: profiles)
+        s.model = .ready; s.microphone = .granted; s.inputSourceReady = true; s.accessibility = true
+        s.modes = modes
         return s
     }
-
-    func testKeywordStartsTranslation() {
-        let (s, fx) = reduce(listening(), .translationKeywordHeard)
-        XCTAssertEqual(s.dictation?.translateTo, "fr")
-        XCTAssertEqual(fx, [])
+    private func run(_ s: AppState, _ events: [Event]) -> (AppState, [Effect]) {
+        events.reduce((s, [Effect]())) { acc, e in let (n, fx) = reduce(acc.0, e); return (n, acc.1 + fx) }
+    }
+    private func listening(modes: [TranslationMode] = []) -> AppState {
+        run(ready(modes: modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)]).0
     }
 
-    func testKeywordIsIgnoredAfterCommittedText() {
+    func testOnceTranslatesThisDictationOnly() {
+        var (s, fx) = run(listening(), [.voiceCommandHeard(.once, language: "fr")])
+        XCTAssertEqual(fx, [.commandTonePlayed])
+        XCTAssertEqual(s.dictation?.translateTo, "fr")
+        XCTAssertEqual(s.modes, [])
+        s = run(s, [.hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva"), .finalTranslationReady("x")]).0
+        XCTAssertNil(run(s, [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)]).0.dictation?.translateTo)
+    }
+
+    func testAlwaysSetsTheModeOfThisAppOnlyAndTranslatesFromTheStart() {
+        let s = run(listening(), [.voiceCommandHeard(.always, language: "es")]).0
+        XCTAssertEqual(s.modes, [TranslationMode(bundleID: "app", target: "es")])
+        let (next, fx) = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)])
+        XCTAssertEqual(next.dictation?.translateTo, "es")
+        XCTAssertEqual(fx.suffix(2).first, .markedTextShown("ES …"))
+        let other = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "other", activeInputSource: "de"), .fieldChecked(hasTextField: true)]).0
+        XCTAssertNil(other.dictation?.translateTo)
+        // a second "always" replaces the target
+        XCTAssertEqual(run(next, [.voiceCommandHeard(.always, language: "de")]).0.modes, [TranslationMode(bundleID: "app", target: "de")])
+    }
+
+    func testKeywordsOnThenTheKeywordTranslatesOneDictation() {
+        var s = run(listening(), [.voiceCommandHeard(.keywordsOn, language: nil)]).0
+        XCTAssertEqual(s.modes, [TranslationMode(bundleID: "app", target: nil)])
+        XCTAssertNil(s.dictation?.translateTo)
+        let (next, fx) = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)])
+        XCTAssertEqual(fx.suffix(2).first, .markedTextShown("TR …"))
+        s = run(next, [.translationKeywordHeard(language: "fr")]).0
+        XCTAssertEqual(s.dictation?.translateTo, "fr")
+        // without keyword mode a keyword event does nothing
+        XCTAssertNil(run(listening(), [.translationKeywordHeard(language: "fr")]).0.dictation?.translateTo)
+    }
+
+    func testPlaceholderLosesTheTRPrefixAfterTheFirstText() {
+        let s = run(listening(modes: [TranslationMode(bundleID: "app", target: nil)]),
+                    [.textRecognized(confirmed: "", volatile: "", speechHeard: 2)])
+        XCTAssertEqual(s.1, [.markedTextShown("…")])
+    }
+
+    func testOffRemovesTheModeAndEndsTranslation() {
+        let s = run(listening(modes: [TranslationMode(bundleID: "app", target: "fr")]), [.voiceCommandHeard(.off, language: nil)])
+        XCTAssertEqual(s.0.modes, [])
+        XCTAssertNil(s.0.dictation?.translateTo)
+        XCTAssertEqual(s.1, [.commandTonePlayed])
+    }
+
+    func testNotUnderstoodWarnsAndChangesNothing() {
+        let modes = [TranslationMode(bundleID: "app", target: "fr")]
+        let (s, fx) = run(listening(modes: modes), [.voiceCommandNotUnderstood])
+        XCTAssertEqual(fx, [.warningTonePlayed])
+        XCTAssertEqual(s.modes, modes)
+    }
+
+    func testNoCommandAfterCommittedText() {
         var s = listening()
         s.dictation?.committed = "x"
-        XCTAssertNil(reduce(s, .translationKeywordHeard).0.dictation?.translateTo)
+        XCTAssertEqual(run(s, [.voiceCommandHeard(.once, language: "fr")]).1, [])
+    }
+
+    func testCommandsAlsoCountAtStopForADictationTooShortToBeChecked() {
+        let s = run(listening(), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva"),
+                                   .voiceCommandHeard(.always, language: "fr")])
+        XCTAssertEqual(s.0.dictation?.translateTo, "fr")
+        XCTAssertEqual(s.0.modes.count, 1)
     }
 
     func testTranslatingCommitsNothingAndRequestsTranslation() {
-        let s = reduce(listening(), .translationKeywordHeard).0
+        let s = run(listening(), [.voiceCommandHeard(.once, language: "fr")]).0
         let (n, fx) = reduce(s, .textRecognized(confirmed: "guten Tag", volatile: " zusammen", speechHeard: 3))
         XCTAssertEqual(fx, [.translationRequested(target: "fr", confirmed: "guten Tag", volatile: " zusammen")])
         XCTAssertEqual(n.dictation?.committed, "")
     }
 
-    func testTranslationReplacesTheMarkedText() {
-        let s = reduce(listening(), .translationKeywordHeard).0
+    func testTranslationReplacesTheMarkedTextAndEmptyShowsTheModePlaceholder() {
+        let s = run(listening(), [.voiceCommandHeard(.once, language: "fr")]).0
         var (n, fx) = reduce(s, .translationReady("Bonjour"))
         XCTAssertEqual(fx, [.markedTextShown("Bonjour")])
-        XCTAssertEqual(n.dictation?.marked, "Bonjour")
         (n, fx) = reduce(n, .translationReady(""))
-        XCTAssertEqual(fx, [.markedTextShown("…")])
-        // without translation, a late result is ignored
+        XCTAssertEqual(fx, [.markedTextShown("FR …")])
+        XCTAssertEqual(n.dictation?.marked, "…")
         XCTAssertEqual(reduce(listening(), .translationReady("x")).1, [])
     }
 
-    func testFailureWarnsAndGoesOnUntranslated() {
-        let s = reduce(listening(), .translationKeywordHeard).0
-        let (n, fx) = reduce(s, .translationFailed("French not installed"))
+    func testFailureWarnsAndGoesOnUntranslatedButKeepsTheMode() {
+        let s = run(listening(modes: [TranslationMode(bundleID: "app", target: "fr")]), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "x")]).0
+        _ = s
+        var t = listening(modes: [TranslationMode(bundleID: "app", target: "fr")])
+        let (n, fx) = reduce(t, .translationFailed("French not installed"))
         XCTAssertEqual(fx, [.warningTonePlayed])
         XCTAssertNil(n.dictation?.translateTo)
+        XCTAssertEqual(n.modes.count, 1)
         XCTAssertEqual(reduce(n, .translationFailed("again")).1, [])
-        let (_, more) = reduce(n, .textRecognized(confirmed: "a", volatile: " b", speechHeard: 3))
-        XCTAssertEqual(more, [.textCommittedIntoField("a"), .markedTextShown(" b")])
+        t = n
+        XCTAssertEqual(reduce(t, .textRecognized(confirmed: "a", volatile: " b", speechHeard: 3)).1,
+                       [.textCommittedIntoField("a"), .markedTextShown(" b")])
     }
 
     func testStopThenFinalTranslationCommitsAndEnds() {
-        var s = AppState(ownBundleID: "me", profiles: [Profile(bundleID: "app", name: "A", keyAfterCommit: .return)])
-        s.model = .ready; s.microphone = .granted; s.inputSourceReady = true; s.accessibility = true
+        var s = ready(profiles: [Profile(bundleID: "app", name: "A", keyAfterCommit: .return)])
         for e: Event in [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true),
-                         .translationKeywordHeard, .hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva")] {
+                         .voiceCommandHeard(.once, language: "fr"), .hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva")] {
             s = reduce(s, e).0
         }
         XCTAssertEqual(s.dictation?.status, .committing)
-        // the plain final text does not end a translated dictation
         XCTAssertNotNil(reduce(s, .finalTextRecognized(rest: "x")).0.dictation)
         let (n, fx) = reduce(s, .finalTranslationReady("Bonjour tout le monde"))
         XCTAssertNil(n.dictation)
@@ -134,16 +256,16 @@ final class TranslationTests: XCTestCase {
     }
 
     func testFailureWhileCommittingFallsBackToPlainCommit() {
-        var s = reduce(listening(), .translationKeywordHeard).0
-        s = reduce(s, .hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva")).0
+        var s = run(listening(), [.voiceCommandHeard(.once, language: "fr"), .hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva")]).0
         let (n, fx) = reduce(s, .translationFailed("x"))
         XCTAssertEqual(fx, [.warningTonePlayed])
-        XCTAssertEqual(reduce(n, .finalTextRecognized(rest: "guten Tag")).1,
+        s = n
+        XCTAssertEqual(reduce(s, .finalTextRecognized(rest: "guten Tag")).1,
                        [.textCommittedIntoField("guten Tag"), .inputSourceRestored("de")])
     }
 
     func testFocusLeavingWhileTranslatingCommitsTheTranslationShown() {
-        var s = reduce(listening(), .translationKeywordHeard).0
+        var s = run(listening(), [.voiceCommandHeard(.once, language: "fr")]).0
         s = reduce(s, .translationReady("Bonjour")).0
         XCTAssertEqual(reduce(s, .focusLeft).1, [.textCommittedIntoField("Bonjour"), .inputSourceRestored("de"), .recognitionDiscarded])
     }
