@@ -16,6 +16,9 @@ public enum RefuseReason: Equatable, Sendable {
     case modelNotReady, noMicrophone, noAccessibility, noInputSource, noTextField
 }
 
+/// Diva's short tones, each a different system sound (the edge picks which).
+public enum Tone: Equatable, Sendable { case start, end, aborted, command, warning }
+
 public enum SettingsPane: Equatable, Sendable { case microphone, accessibility, keyboard }
 
 /// When Diva hands the front back to the app after switching to its input
@@ -135,8 +138,7 @@ public enum Effect: Equatable, Sendable {
     case inputSourceSwitchedToDiva
     case appReactivationRequested(bundleID: String, Reactivation)
     case listeningStarted(language: String?)
-    case warningTonePlayed
-    case commandTonePlayed
+    case tonePlayed(Tone)
     /// The marked text goes away without committing anything.
     case markedTextRemoved
     case dictationRefused(RefuseReason)
@@ -262,7 +264,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         let profile = s.profile(for: target)
         let mode = s.modes.first { $0.bundleID == target }
         if let reason = s.refusal(for: profile) {
-            fx += [.warningTonePlayed, .dictationRefused(reason)]
+            fx += [.tonePlayed(.warning), .dictationRefused(reason)]
             break
         }
         s.dictation = Dictation(targetBundleID: target, language: profile?.language,
@@ -286,10 +288,10 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         } else if hasField {
             s.dictation?.status = .listening
             s.dictation?.marked = listeningMark
-            fx += [.markedTextShown(d.placeholder), .listeningStarted(language: d.language)]
+            fx += [.markedTextShown(d.placeholder), .listeningStarted(language: d.language), .tonePlayed(.start)]
         } else {
             s.dictation = nil
-            fx += [.inputSourceRestored(d.previousInputSource), .warningTonePlayed,
+            fx += [.inputSourceRestored(d.previousInputSource), .tonePlayed(.warning),
                    .dictationRefused(.noTextField)]
         }
 
@@ -327,7 +329,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         // Also while committing: a dictation too short for the first-text check is checked at stop.
         guard var d = s.dictation, d.status != .starting, d.committed.isEmpty else { break }
         if command == .once || command == .always, language == nil { break }
-        fx.append(.commandTonePlayed)
+        fx.append(.tonePlayed(.command))
         d.awaitingLanguage = false
         let target: String? = (command == .once || command == .always) ? language : nil
         switch command {
@@ -343,7 +345,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         s.dictation?.awaitingLanguage = false
         s.dictation?.rejected = true
         s.dictation?.translateTo = nil
-        fx.append(.warningTonePlayed)
+        fx.append(.tonePlayed(.warning))
 
     case let .translationKeywordHeard(language):
         guard var d = s.dictation, d.status != .starting, d.committed.isEmpty,
@@ -362,12 +364,13 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         _ = reason  // goes into Diva.log at the edge
         guard let d = s.dictation, d.status != .starting, d.translateTo != nil else { break }
         s.dictation?.translateTo = nil
-        fx.append(.warningTonePlayed)
+        fx.append(.tonePlayed(.warning))
 
     case let .finalTranslationReady(translated):
         guard let d = s.dictation, d.status == .committing, d.translateTo != nil else { break }
         fx += [.textCommittedIntoField(translated), .inputSourceRestored(d.previousInputSource)]
         if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
+        fx.append(.tonePlayed(.end))
         s.dictation = nil
         if s.quitting { fx.append(.quit) }
 
@@ -382,6 +385,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         }
         fx += [.textCommittedIntoField(rest), .inputSourceRestored(d.previousInputSource)]
         if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
+        fx.append(.tonePlayed(.end))
         s.dictation = nil
         if s.quitting { fx.append(.quit) }
 
@@ -390,6 +394,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         // The "…" is a placeholder, not text: it is never committed.
         if d.status == .listening, d.marked != listeningMark, !d.rejected { fx.append(.textCommittedIntoField(d.marked)) }
         fx += [.inputSourceRestored(d.previousInputSource), .recognitionDiscarded]
+        if d.status == .listening { fx.append(.tonePlayed(.aborted)) }
         s.dictation = nil
         if s.quitting { fx.append(.quit) }
 

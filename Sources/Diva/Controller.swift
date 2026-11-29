@@ -46,6 +46,8 @@ final class Controller: ObservableObject {
     private var translationQueue = TranslationQueue()
     /// Counts dictations: a translation of an earlier one is dropped.
     private var dictationID = 0
+    /// The first field check since the start may reactivate the app once.
+    private var restartRetried = false
 
     init() {
         var profiles: [Profile] = []
@@ -62,6 +64,7 @@ final class Controller: ObservableObject {
 
     func start() {
         DivaLog.rotateIfLarge()
+        handleTermination()
         ime.listen { [weak self] in self?.send(.focusLeft) }
         if let failure = hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
             log("⇧F12 could not be registered: \(failure)")
@@ -103,6 +106,27 @@ final class Controller: ObservableObject {
             if case let .dictationRefused(reason) = effect { log("hotkey refused: \(reason)") }
         }
         fx.forEach { effects.yield($0) }
+    }
+
+    /// Each tone is a different system sound, to tell them apart without looking.
+    private func playTone(_ tone: Tone) {
+        let names: [Tone: [String]] = [.start: ["Pop"], .end: ["Glass"], .aborted: ["Sosumi"],
+                                       .command: ["Tink"], .warning: ["Basso", "Funk"]]
+        (names[tone] ?? []).lazy.compactMap { NSSound(named: $0) }.first?.play()
+    }
+
+    /// SIGTERM (make install, logout, Activity Monitor) goes the way of Quit:
+    /// a running dictation is committed first.
+    private var termination: DispatchSourceSignal?
+    private func handleTermination() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.log("SIGTERM: quitting like Quit")
+            self?.send(.quit)
+        }
+        source.resume()
+        termination = source
     }
 
     private func log(_ message: String) { DivaLog.write("app", message) }
@@ -206,8 +230,7 @@ final class Controller: ObservableObject {
         case let .listeningStarted(language): await startListening(language: language)
         case .markedTextRemoved:
             if await ime.send(.commit, "") == nil { log("removal of the marked text not delivered to the input method") }
-        case .commandTonePlayed: NSSound(named: "Tink")?.play()
-        case .warningTonePlayed: (NSSound(named: "Basso") ?? NSSound(named: "Funk"))?.play()
+        case let .tonePlayed(tone): playTone(tone)
         case .dictationRefused: break
         case let .textCommittedIntoField(text):
             committedSoFar += text
@@ -236,7 +259,16 @@ final class Controller: ObservableObject {
     private func startFieldCheck(after: Duration) {
         Task {
             try? await Task.sleep(for: after)
-            let found = await checkField()
+            var found = await checkField()
+            // After a restart the focused field may still be bound to the old input
+            // method process, so the new one never attaches: the first dictation
+            // reactivates the app once, which makes it attach again.
+            if !found, !restartRetried, let id = state.dictation?.targetBundleID {
+                log("no field attached at the first dictation since the start: reactivating \(id) once")
+                await reactivate(id, .always)
+                found = await checkField()
+            }
+            restartRetried = true
             log("field check \(sinceHotkey): \(found ? "field attached" : "no field"), source \(InputSource.current()), frontmost \(frontmost)")
             send(.fieldChecked(hasTextField: found))
         }
@@ -262,7 +294,7 @@ final class Controller: ObservableObject {
             }
         } catch {
             log("recognizer failed to start: \(error)")
-            NSSound(named: "Basso")?.play()
+            playTone(.warning)
             send(.focusLeft)
         }
     }

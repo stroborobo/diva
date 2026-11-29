@@ -14,6 +14,8 @@ final class Session {
     nonisolated(unsafe) static var dictating = false
     /// A write was refused in this dictation; reported once.
     nonisolated(unsafe) static var refused = false
+    /// The marked text as last shown, for an orphaned dictation to commit.
+    nonisolated(unsafe) static var marked = ""
     /// Runs while a dictation does: ends it when the app is gone (see AppWatch).
     nonisolated(unsafe) static var watchdog: DispatchSourceTimer?
     static var target: DivaIMEController? { tracker.target.flatMap { controllers[$0] } }
@@ -47,6 +49,7 @@ func sendToApp(_ id: Wire.ToApp) {
 @MainActor func beginDictation() {
     Session.dictating = true
     Session.refused = false
+    Session.marked = ""
     Session.tracker.begin()
     var watch = AppWatch()
     let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -55,6 +58,10 @@ func sendToApp(_ id: Wire.ToApp) {
         guard watch.observe(appAlive: appPortExists()) else { return }
         MainActor.assumeIsolated {
             log("the app is gone: ending the dictation")
+            // The marked text as it stands goes into the field ("…" is only a placeholder).
+            if !Session.marked.isEmpty, Session.marked != listeningMark { Session.target?.commit(Session.marked) }
+            else { Session.target?.commit("") }
+            (NSSound(named: "Sosumi"))?.play()
             endDictation()
         }
     }
@@ -155,6 +162,7 @@ final class DivaIMEController: IMKInputController {
 
     func show(_ text: String) {
         guard clientIsTheField() else { return }
+        Session.marked = text
         client()?.setMarkedText(text, selectionRange: NSRange(location: text.utf16.count, length: 0),
                                 replacementRange: notFound)
     }
@@ -162,6 +170,7 @@ final class DivaIMEController: IMKInputController {
     func commit(_ text: String) {
         guard clientIsTheField() else { return }
         log("commit, \(text.count) characters")
+        Session.marked = ""
         if text.isEmpty { show("") } else { client()?.insertText(text, replacementRange: notFound) }
     }
 }

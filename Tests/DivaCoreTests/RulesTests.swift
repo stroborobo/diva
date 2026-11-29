@@ -41,7 +41,7 @@ final class RulesTests: XCTestCase {
         let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de"),
                                                    .fieldChecked(hasTextField: true)])
         XCTAssertEqual(s.dictation?.status, .listening)
-        XCTAssertEqual(fx.suffix(2), [.markedTextShown("…"), .listeningStarted(language: "en")])
+        XCTAssertEqual(fx.suffix(3), [.markedTextShown("…"), .listeningStarted(language: "en"), .tonePlayed(.start)])
         XCTAssertEqual(s.dictation?.marked, "…")
     }
 
@@ -49,14 +49,14 @@ final class RulesTests: XCTestCase {
         let (s, fx) = run(ready(profiles: [wow]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "de"),
                                                    .fieldChecked(hasTextField: false)])
         XCTAssertNil(s.dictation)
-        XCTAssertEqual(fx.suffix(3), [.inputSourceRestored("de"), .warningTonePlayed, .dictationRefused(.noTextField)])
+        XCTAssertEqual(fx.suffix(3), [.inputSourceRestored("de"), .tonePlayed(.warning), .dictationRefused(.noTextField)])
         XCTAssertEqual(fx.filter { if case .keyPressed = $0 { true } else { false } }, [.keyPressed(.f13)])
     }
 
     func testRefusalReasonsInOrder() {
         var s = ready(); s.model = .loading
         XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1,
-                       [.warningTonePlayed, .dictationRefused(.modelNotReady)])
+                       [.tonePlayed(.warning), .dictationRefused(.modelNotReady)])
         s = ready(); s.microphone = .undecided
         XCTAssertEqual(run(s, [.hotkeyPressed(targetBundleID: nil, activeInputSource: "x")]).1.last,
                        .dictationRefused(.noMicrophone))
@@ -94,12 +94,12 @@ final class RulesTests: XCTestCase {
         let (s, fx) = run(listening(), [.textRecognized(confirmed: "Hello", volatile: "", speechHeard: 9)])
         XCTAssertEqual(fx, [.textCommittedIntoField("Hello"), .markedTextShown("…")])
         // never committed: a focus change commits nothing more
-        XCTAssertEqual(run(s, [.focusLeft]).1, [.inputSourceRestored("de"), .recognitionDiscarded])
+        XCTAssertEqual(run(s, [.focusLeft]).1, [.inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
     }
 
     func testFocusLeftBeforeFirstTextCommitsNothing() {
         let (_, fx) = run(listening(), [.focusLeft])
-        XCTAssertEqual(fx, [.inputSourceRestored("de"), .recognitionDiscarded])
+        XCTAssertEqual(fx, [.inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
     }
 
     func testOpenInputSourceSettingsOnlyWhileMissing() {
@@ -125,7 +125,7 @@ final class RulesTests: XCTestCase {
         let (n, fx) = run(s, [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")])
         XCTAssertEqual(fx, [.finalRecognitionRequested])
         let (e, fx2) = run(n, [.finalTextRecognized(rest: "")])
-        XCTAssertEqual(fx2, [.textCommittedIntoField(""), .inputSourceRestored("de"), .keyPressed(.return)])
+        XCTAssertEqual(fx2, [.textCommittedIntoField(""), .inputSourceRestored("de"), .keyPressed(.return), .tonePlayed(.end)])
         XCTAssertNil(e.dictation)
     }
 
@@ -139,7 +139,7 @@ final class RulesTests: XCTestCase {
     func testFocusLeftCommitsMarkedRestoresNoReturn() {
         let s = run(listening([wow]), [.textRecognized(confirmed: "", volatile: "abc", speechHeard: 2)]).0
         let (n, fx) = run(s, [.focusLeft])
-        XCTAssertEqual(fx, [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .recognitionDiscarded])
+        XCTAssertEqual(fx, [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
         XCTAssertNil(n.dictation)
     }
 
@@ -163,7 +163,7 @@ final class RulesTests: XCTestCase {
         let (n, fx) = run(run(listening(), [.textRecognized(confirmed: "", volatile: "abc", speechHeard: 2)]).0, [.quit])
         XCTAssertEqual(fx, [.finalRecognitionRequested])
         XCTAssertEqual(run(n, [.finalTextRecognized(rest: "abc")]).1,
-                       [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .quit])
+                       [.textCommittedIntoField("abc"), .inputSourceRestored("de"), .tonePlayed(.end), .quit])
     }
 
     func testFocusLeftWhileListeningAndQuittingNeverStartsADictationAgain() {
@@ -177,10 +177,10 @@ final class RulesTests: XCTestCase {
     func testNoKeyIsPressedAfterTheCommitWhenTheProfileHasNone() {
         var p = wow; p.keyAfterCommit = .none
         let s = run(listening([p]), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")]).0
-        XCTAssertEqual(run(s, [.finalTextRecognized(rest: "x")]).1, [.textCommittedIntoField("x"), .inputSourceRestored("de")])
+        XCTAssertEqual(run(s, [.finalTextRecognized(rest: "x")]).1, [.textCommittedIntoField("x"), .inputSourceRestored("de"), .tonePlayed(.end)])
         // and none without a profile at all
         let t = run(listening(), [.hotkeyPressed(targetBundleID: "wow", activeInputSource: "x")]).0
-        XCTAssertEqual(run(t, [.finalTextRecognized(rest: "")]).1, [.textCommittedIntoField(""), .inputSourceRestored("de")])
+        XCTAssertEqual(run(t, [.finalTextRecognized(rest: "")]).1, [.textCommittedIntoField(""), .inputSourceRestored("de"), .tonePlayed(.end)])
     }
 
     func testFinalRestIsWhatTheFinalTextAddsToTheCommittedText() {

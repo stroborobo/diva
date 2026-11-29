@@ -178,7 +178,7 @@ final class TranslationRulesTests: XCTestCase {
 
     func testOnceTranslatesThisDictationOnly() {
         var (s, fx) = run(listening(), [.voiceCommandHeard(.once, language: "fr")])
-        XCTAssertEqual(fx, [.commandTonePlayed])
+        XCTAssertEqual(fx, [.tonePlayed(.command)])
         XCTAssertEqual(s.dictation?.translateTo, "fr")
         XCTAssertEqual(s.modes, [])
         s = run(s, [.hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva"), .finalTranslationReady("x")]).0
@@ -190,7 +190,7 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertEqual(s.modes, [TranslationMode(bundleID: "app", target: "es")])
         let (next, fx) = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)])
         XCTAssertEqual(next.dictation?.translateTo, "es")
-        XCTAssertEqual(fx.suffix(2).first, .markedTextShown("ES …"))
+        XCTAssertEqual(fx.suffix(3).first, .markedTextShown("ES …"))
         let other = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "other", activeInputSource: "de"), .fieldChecked(hasTextField: true)]).0
         XCTAssertNil(other.dictation?.translateTo)
         // a second "always" replaces the target
@@ -202,7 +202,7 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertEqual(s.modes, [TranslationMode(bundleID: "app", target: nil)])
         XCTAssertNil(s.dictation?.translateTo)
         let (next, fx) = run(ready(modes: s.modes), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)])
-        XCTAssertEqual(fx.suffix(2).first, .markedTextShown("TR …"))
+        XCTAssertEqual(fx.suffix(3).first, .markedTextShown("TR …"))
         s = run(next, [.translationKeywordHeard(language: "fr")]).0
         XCTAssertEqual(s.dictation?.translateTo, "fr")
         // without keyword mode a keyword event does nothing
@@ -219,13 +219,13 @@ final class TranslationRulesTests: XCTestCase {
         let s = run(listening(modes: [TranslationMode(bundleID: "app", target: "fr")]), [.voiceCommandHeard(.off, language: nil)])
         XCTAssertEqual(s.0.modes, [])
         XCTAssertNil(s.0.dictation?.translateTo)
-        XCTAssertEqual(s.1, [.commandTonePlayed])
+        XCTAssertEqual(s.1, [.tonePlayed(.command)])
     }
 
     func testNotUnderstoodWarnsAndChangesNothing() {
         let modes = [TranslationMode(bundleID: "app", target: "fr")]
         let (s, fx) = run(listening(modes: modes), [.voiceCommandNotUnderstood])
-        XCTAssertEqual(fx, [.warningTonePlayed])
+        XCTAssertEqual(fx, [.tonePlayed(.warning)])
         XCTAssertEqual(s.modes, modes)
     }
 
@@ -238,7 +238,7 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertEqual(fx, [.markedTextShown("Diva is great")])
         XCTAssertEqual(n.dictation?.committed, "")
         // focus leaves: the marked text is not committed
-        XCTAssertEqual(reduce(n, .focusLeft).1, [.inputSourceRestored("de"), .recognitionDiscarded])
+        XCTAssertEqual(reduce(n, .focusLeft).1, [.inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
         // stop: removed, source back, key after commit
         var t = ready(profiles: [Profile(bundleID: "app", name: "A", keyAfterCommit: .return)])
         for e: Event in [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true),
@@ -252,7 +252,7 @@ final class TranslationRulesTests: XCTestCase {
 
     func testRejectionAlsoCountsAtStop() {
         let s = run(listening(), [.hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva"), .voiceCommandNotUnderstood])
-        XCTAssertEqual(s.1.suffix(1), [.warningTonePlayed])
+        XCTAssertEqual(s.1.suffix(1), [.tonePlayed(.warning)])
         XCTAssertEqual(reduce(s.0, .finalTextRecognized(rest: "Diva, trans")).1, [.markedTextRemoved, .inputSourceRestored("de")])
     }
 
@@ -291,7 +291,7 @@ final class TranslationRulesTests: XCTestCase {
         _ = s
         var t = listening(modes: [TranslationMode(bundleID: "app", target: "fr")])
         let (n, fx) = reduce(t, .translationFailed("French not installed"))
-        XCTAssertEqual(fx, [.warningTonePlayed])
+        XCTAssertEqual(fx, [.tonePlayed(.warning)])
         XCTAssertNil(n.dictation?.translateTo)
         XCTAssertEqual(n.modes.count, 1)
         XCTAssertEqual(reduce(n, .translationFailed("again")).1, [])
@@ -310,22 +310,22 @@ final class TranslationRulesTests: XCTestCase {
         XCTAssertNotNil(reduce(s, .finalTextRecognized(rest: "x")).0.dictation)
         let (n, fx) = reduce(s, .finalTranslationReady("Bonjour tout le monde"))
         XCTAssertNil(n.dictation)
-        XCTAssertEqual(fx, [.textCommittedIntoField("Bonjour tout le monde"), .inputSourceRestored("de"), .keyPressed(.return)])
+        XCTAssertEqual(fx, [.textCommittedIntoField("Bonjour tout le monde"), .inputSourceRestored("de"), .keyPressed(.return), .tonePlayed(.end)])
     }
 
     func testFailureWhileCommittingFallsBackToPlainCommit() {
         var s = run(listening(), [.voiceCommandHeard(.once, language: "fr"), .hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva")]).0
         let (n, fx) = reduce(s, .translationFailed("x"))
-        XCTAssertEqual(fx, [.warningTonePlayed])
+        XCTAssertEqual(fx, [.tonePlayed(.warning)])
         s = n
         XCTAssertEqual(reduce(s, .finalTextRecognized(rest: "guten Tag")).1,
-                       [.textCommittedIntoField("guten Tag"), .inputSourceRestored("de")])
+                       [.textCommittedIntoField("guten Tag"), .inputSourceRestored("de"), .tonePlayed(.end)])
     }
 
     func testFocusLeavingWhileTranslatingCommitsTheTranslationShown() {
         var s = run(listening(), [.voiceCommandHeard(.once, language: "fr")]).0
         s = reduce(s, .translationReady("Bonjour")).0
-        XCTAssertEqual(reduce(s, .focusLeft).1, [.textCommittedIntoField("Bonjour"), .inputSourceRestored("de"), .recognitionDiscarded])
+        XCTAssertEqual(reduce(s, .focusLeft).1, [.textCommittedIntoField("Bonjour"), .inputSourceRestored("de"), .recognitionDiscarded, .tonePlayed(.aborted)])
     }
 }
 
