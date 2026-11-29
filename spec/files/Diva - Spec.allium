@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.1.1
+-- version: 0.2.0
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -15,7 +15,8 @@
 --   checking the microphone and Accessibility permissions and Diva's
 --   input source, with a button for each in the settings window; a
 --   warning tone when Diva refuses; plain-text warnings in the menu;
---   quit.
+--   quit. From 0.2.0: a spoken keyword at the start of a dictation
+--   ("French") makes Diva translate that dictation into French, live.
 -- Excludes (0.1.0 holds only what the yardstick needs):
 --   - Recording another hotkey (fixed ⇧F12)
 --   - Key combinations with modifiers before start and after commit
@@ -29,6 +30,9 @@
 --   - Cancelling inside Diva: editing, deleting or not sending the text is
 --     the job of the app with the text field
 --   - Checking whether the hotkey is taken by another app
+--   - Translation into other languages than French, choosing keywords in
+--     the settings, downloading French for the translation from inside
+--     Diva (I add it in System Settings myself)
 -- Source: an event model kept outside this repo and the spike in
 --   probe/ime-spike/ of this repo; hints only, this file is complete
 --   without them. What 0.1.1 changes is listed in
@@ -66,6 +70,10 @@
 --   FluidAudio's own sliding-window manager is not used: it shows no
 --   text before its first window is full (7-14 s, tested in the build).
 --   The model stays loaded until quit.
+--   Translation (0.2.0) uses Apple's Translation framework, which runs
+--   on the Mac; macOS downloads its language data, which the download
+--   clause under Fixed allows. If the framework needs a SwiftUI view
+--   to run a session, a hidden one is fine.
 --   The field check needs no Accessibility: Diva switches to its input
 --   source and waits for its input method to attach to a field.
 -- Open: how the app passes text to the input method; where and in which
@@ -73,7 +81,8 @@
 --   long as Telekin's synthetic presses fire it and it needs no
 --   permission (a global hotkey like other apps', e.g. Alfred's); the
 --   window sizes for confirming (the build uses about 8 s, keeping the
---   newest 3 s marked).
+--   newest 3 s marked); how often the live translation runs, as long as
+--   it keeps up with the marked text and the game stays smooth.
 -- Fixed:
 --   - Purpose, Yardstick, Failure and Delivery above
 --   - What I say stays on the Mac: sound and recognized text go only into
@@ -167,6 +176,7 @@ entity Dictation {
     previous_input_source: String   -- the input source active before, restored at the end
     committed: String               -- text already committed into the field during this dictation
     marked: String                  -- the marked (provisional) text after it
+    translate_to: String?           -- target language once the keyword was heard; null: no translation
 }
 
 ------------------------------------------------------------
@@ -186,6 +196,8 @@ config {
     first_text_after_speech: Duration = 1500.milliseconds
     -- Decodes in a row that must agree before the marked text changes.
     steady_decodes: Integer = 3
+    -- The language a dictation is translated into after the keyword.
+    translation_target: String = "fr"
 }
 
 ------------------------------------------------------------
@@ -330,7 +342,8 @@ rule HotkeyStartsDictation {
             status: starting,
             previous_input_source: active_input_source,
             committed: "",
-            marked: ""
+            marked: "",
+            translate_to: null
         )
         if exists profile and profile.key_before_start != none:
             KeyPressed(profile.key_before_start)
@@ -421,6 +434,7 @@ rule FieldCheckedWhileQuitting {
 rule TextHeard {
     when: TextRecognized(d, confirmed, volatile, speech_heard)
     requires: d.status = listening
+    requires: d.translate_to = null
     requires: speech_heard >= config.first_text_after_speech
     let shown = if volatile = "": "…" else: volatile
     ensures:
@@ -439,6 +453,85 @@ rule TextHeard {
     -- is committed and nothing is marked, the "…" shows again: it says
     -- Diva still listens, right where the text appears. It is never
     -- committed and goes away at stop.
+}
+
+------------------------------------------------------------
+-- Rules: translation (0.2.0)
+------------------------------------------------------------
+
+-- The first text Diva would show starts with the keyword: "French" or
+-- "Französisch", in any case, with or without punctuation after it, as
+-- the recognizer writes it. Diva's recognition layer checks only the
+-- first shown text of a dictation (after first_text_after_speech) and
+-- then reports TranslationKeywordHeard instead of that TextRecognized;
+-- the keyword itself is never shown, committed or translated. Without
+-- the keyword at that point the dictation stays untranslated, as in
+-- 0.1. I speak any language the recognizer knows; the translation
+-- detects it.
+rule TranslationKeywordFound {
+    when: TranslationKeywordHeard(d)
+    requires: d.status = listening
+    requires: d.translate_to = null
+    requires: d.committed = ""
+    ensures: d.translate_to = config.translation_target
+}
+
+-- While translating, nothing is committed before stop: a translation of
+-- a growing sentence changes word order, so even confirmed words may
+-- move. Every recognition, confirmed plus volatile without the keyword,
+-- is translated as a whole and replaces the marked text.
+rule TextHeardForTranslation {
+    when: TextRecognized(d, confirmed, volatile, speech_heard)
+    requires: d.status = listening
+    requires: d.translate_to != null
+    ensures: TranslationRequested(d, confirmed, volatile)
+}
+
+rule TranslationShown {
+    when: TranslationReady(d, translated)
+    requires: d.status = listening
+    requires: d.translate_to != null
+    let shown = if translated = "": "…" else: translated
+    ensures:
+        d.marked = shown
+        MarkedTextShown(d, shown)
+
+    -- A translation that arrives after a newer one was requested is
+    -- dropped, so the marked text never steps back.
+}
+
+-- French is not available for translation (not added in System
+-- Settings, or the framework fails): Diva says so with the tone and
+-- goes on without translation, keyword still left out.
+rule TranslationUnavailable {
+    when: TranslationFailed(d, reason)
+    requires: d.status in {listening, committing}
+    requires: d.translate_to != null
+    ensures:
+        WarningTonePlayed()
+        d.translate_to = null
+
+    -- The reason goes into Diva.log. Whatever was heard is shown or
+    -- committed untranslated from here on.
+}
+
+-- At stop the whole final text is translated once more and committed.
+rule TranslatedDictationCommits {
+    when: FinalTranslationReady(d, translated)
+    let profile = Profile{bundle_id: d.target_bundle_id}
+    requires: d.status = committing
+    requires: d.translate_to != null
+    ensures:
+        TextCommittedIntoField(d, translated)
+        InputSourceRestored(d.previous_input_source)
+        if exists profile and profile.key_after_commit != none:
+            KeyPressed(profile.key_after_commit)
+        not exists d
+        if app.quitting:
+            DivaQuit()
+
+    -- Like DictationCommits; the final recognition goes through the
+    -- translation before it comes here.
 }
 
 rule HotkeyStopsDictation {
@@ -476,6 +569,7 @@ rule DictationCommits {
     when: FinalTextRecognized(d, rest)
     let profile = Profile{bundle_id: d.target_bundle_id}
     requires: d.status = committing
+    requires: d.translate_to = null
     ensures:
         TextCommittedIntoField(d, rest)
         InputSourceRestored(d.previous_input_source)
@@ -640,6 +734,10 @@ surface SystemEvents {
             FocusLeft(d)
             TextRecognized(d, confirmed, volatile, speech_heard)
             FinalTextRecognized(d, rest)
+            TranslationKeywordHeard(d)
+            TranslationReady(d, translated)
+            FinalTranslationReady(d, translated)
+            TranslationFailed(d, reason)
 
     -- The hotkey is global and fires on synthetic key presses too (Telekin
     -- posts them). Which of HotkeyPressedToStart and HotkeyPressedToStop it
