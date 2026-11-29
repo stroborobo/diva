@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.3.0
+-- version: 0.3.1
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -184,6 +184,7 @@ entity Dictation {
     committed: String               -- text already committed into the field during this dictation
     marked: String                  -- the marked (provisional) text after it
     translate_to: String?           -- target language of this dictation; null: no translation
+    rejected: Boolean               -- started with "Diva" but no command was understood
 }
 
 -- A translation mode, switched on by a voice command in one app and valid
@@ -356,7 +357,8 @@ rule HotkeyStartsDictation {
             previous_input_source: active_input_source,
             committed: "",
             marked: "",
-            translate_to: if exists mode: mode.target else: null
+            translate_to: if exists mode: mode.target else: null,
+            rejected: false
         )
         if exists profile and profile.key_before_start != none:
             KeyPressed(profile.key_before_start)
@@ -448,6 +450,7 @@ rule TextHeard {
     when: TextRecognized(d, confirmed, volatile, speech_heard)
     requires: d.status = listening
     requires: d.translate_to = null
+    requires: not d.rejected
     requires: speech_heard >= config.first_text_after_speech
     let shown = if volatile = "": "…" else: volatile
     ensures:
@@ -508,7 +511,7 @@ rule TextHeard {
 
 rule CommandTranslateOnce {
     when: VoiceCommandHeard(d, command, language?)
-    requires: d.status = listening
+    requires: d.status in {listening, committing}
     requires: d.committed = ""
     requires: command = once
     ensures:
@@ -521,7 +524,7 @@ rule CommandTranslateOnce {
 rule CommandTranslateAlways {
     when: VoiceCommandHeard(d, command, language?)
     let mode = TranslationMode{bundle_id: d.target_bundle_id}
-    requires: d.status = listening
+    requires: d.status in {listening, committing}
     requires: d.committed = ""
     requires: command = always
     ensures:
@@ -536,7 +539,7 @@ rule CommandTranslateAlways {
 rule CommandKeywordsOn {
     when: VoiceCommandHeard(d, command, language?)
     let mode = TranslationMode{bundle_id: d.target_bundle_id}
-    requires: d.status = listening
+    requires: d.status in {listening, committing}
     requires: d.committed = ""
     requires: command = keywords_on
     ensures:
@@ -554,7 +557,7 @@ rule CommandKeywordsOn {
 rule CommandTranslationOff {
     when: VoiceCommandHeard(d, command, language?)
     let mode = TranslationMode{bundle_id: d.target_bundle_id}
-    requires: d.status = listening
+    requires: d.status in {listening, committing}
     requires: d.committed = ""
     requires: command = off
     ensures:
@@ -571,21 +574,61 @@ rule CommandTranslationOff {
 rule KeywordHeard {
     when: TranslationKeywordHeard(d, language)
     let mode = TranslationMode{bundle_id: d.target_bundle_id}
-    requires: d.status = listening
+    requires: d.status in {listening, committing}
     requires: d.committed = ""
     requires: exists mode
     requires: mode.target = null
     ensures: d.translate_to = language
 }
 
+-- A dictation with less than first_text_after_speech of speech (a short
+-- "Diva, translation off" takes about 1 s) has no first shown text: the
+-- final text at stop is checked instead, which is why the command rules
+-- also hold while committing.
+
 -- "Diva" plus something that is no known command, or a language that is
--- not supported: the warning tone, and the text is shown as heard,
--- untranslated and with the command words, so I see what went wrong and
--- can delete it. Modes stay as they were.
+-- not supported: the warning tone. Until stop the whole text is shown as
+-- heard, untranslated and with the command words, all of it marked, so I
+-- see what went wrong; nothing of it is committed, at stop it is dropped.
+-- Then I say the command again. Modes stay as they were.
 rule CommandNotUnderstood {
     when: VoiceCommandNotUnderstood(d)
+    requires: d.status in {listening, committing}
+    requires: d.committed = ""
+    ensures:
+        WarningTonePlayed()
+        d.rejected = true
+        d.translate_to = null
+}
+
+-- Like translating, a rejected dictation commits nothing before stop:
+-- everything heard, confirmed and volatile, stays marked.
+rule RejectedTextHeard {
+    when: TextRecognized(d, confirmed, volatile, speech_heard)
     requires: d.status = listening
-    ensures: WarningTonePlayed()
+    requires: d.rejected
+    ensures: RejectedTextShown(d, confirmed, volatile)
+
+    -- RejectedTextShown: the marked text is confirmed followed by
+    -- volatile, including the command words.
+}
+
+-- At stop the marked text goes away and nothing is committed; the input
+-- source goes back and the profile's key after commit is pressed as
+-- always (in WoW, Return closes the empty chat).
+rule RejectedDictationEnds {
+    when: FinalTextRecognized(d, rest)
+    let profile = Profile{bundle_id: d.target_bundle_id}
+    requires: d.status = committing
+    requires: d.rejected
+    ensures:
+        MarkedTextRemoved(d)
+        InputSourceRestored(d.previous_input_source)
+        if exists profile and profile.key_after_commit != none:
+            KeyPressed(profile.key_after_commit)
+        not exists d
+        if app.quitting:
+            DivaQuit()
 }
 
 -- A dictation that is only a command commits nothing (an empty commit)
@@ -681,7 +724,7 @@ rule FocusLeavesField {
     when: FocusLeft(d)
     requires: d.status in {starting, listening}
     ensures:
-        if d.status = listening and d.marked != "…":
+        if d.status = listening and d.marked != "…" and not d.rejected:
             TextCommittedIntoField(d, d.marked)
         InputSourceRestored(d.previous_input_source)
         RecognitionDiscarded(d)
@@ -697,6 +740,7 @@ rule DictationCommits {
     let profile = Profile{bundle_id: d.target_bundle_id}
     requires: d.status = committing
     requires: d.translate_to = null
+    requires: not d.rejected
     ensures:
         TextCommittedIntoField(d, rest)
         InputSourceRestored(d.previous_input_source)
