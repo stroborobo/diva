@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.2.0
+-- version: 0.3.0
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -15,8 +15,9 @@
 --   checking the microphone and Accessibility permissions and Diva's
 --   input source, with a button for each in the settings window; a
 --   warning tone when Diva refuses; plain-text warnings in the menu;
---   quit. From 0.2.0: a spoken keyword at the start of a dictation
---   ("French") makes Diva translate that dictation into French, live.
+--   quit. From 0.3.0: voice commands at the start of a dictation
+--   ("Diva, translate to French") translate one dictation, or switch a
+--   translation mode for the app they are said in; live, on the Mac.
 -- Excludes (0.1.0 holds only what the yardstick needs):
 --   - Recording another hotkey (fixed ⇧F12)
 --   - Key combinations with modifiers before start and after commit
@@ -30,9 +31,12 @@
 --   - Cancelling inside Diva: editing, deleting or not sending the text is
 --     the job of the app with the text field
 --   - Checking whether the hotkey is taken by another app
---   - Translation into other languages than French, choosing keywords in
---     the settings, downloading French for the translation from inside
---     Diva (I add it in System Settings myself)
+--   - Choosing or editing command phrases in the settings; commands for
+--     anything but translation (dialect and the like come later in the
+--     same "Diva, …" pattern); showing translation modes in the menu
+--   - Downloading translation languages from inside Diva (I add them in
+--     System Settings myself)
+--   - Keeping translation modes across a restart of Diva
 -- Source: an event model kept outside this repo and the spike in
 --   probe/ime-spike/ of this repo; hints only, this file is complete
 --   without them. What 0.1.1 changes is listed in
@@ -70,7 +74,7 @@
 --   FluidAudio's own sliding-window manager is not used: it shows no
 --   text before its first window is full (7-14 s, tested in the build).
 --   The model stays loaded until quit.
---   Translation (0.2.0) uses Apple's Translation framework, which runs
+--   Translation (from 0.2.0) uses Apple's Translation framework, which runs
 --   on the Mac; macOS downloads its language data, which the download
 --   clause under Fixed allows. If the framework needs a SwiftUI view
 --   to run a session, a hidden one is fine.
@@ -135,6 +139,9 @@ enum Reactivation { never | when_no_field | always }
 -- The key a profile presses before start or after commit, chosen from a
 -- menu. F13–F20 are on no keyboard here, so an app can bind them freely
 -- (in WoW e.g. to open the chat).
+-- What a voice command asks for (see Rules: voice commands).
+enum TranslationCommand { once | always | keywords_on | off }
+
 enum ProfileKey { none | return | escape | f13 | f14 | f15 | f16 | f17 | f18 | f19 | f20 }
 
 
@@ -176,7 +183,14 @@ entity Dictation {
     previous_input_source: String   -- the input source active before, restored at the end
     committed: String               -- text already committed into the field during this dictation
     marked: String                  -- the marked (provisional) text after it
-    translate_to: String?           -- target language once the keyword was heard; null: no translation
+    translate_to: String?           -- target language of this dictation; null: no translation
+}
+
+-- A translation mode, switched on by a voice command in one app and valid
+-- only there. Held in memory: after Diva restarts, every mode is off.
+entity TranslationMode {
+    bundle_id: String?              -- the app it was switched on in (target_bundle_id of that dictation)
+    target: String?                 -- fixed target language; null: keyword mode (a language name at the start decides)
 }
 
 ------------------------------------------------------------
@@ -196,8 +210,6 @@ config {
     first_text_after_speech: Duration = 1500.milliseconds
     -- Decodes in a row that must agree before the marked text changes.
     steady_decodes: Integer = 3
-    -- The language a dictation is translated into after the keyword.
-    translation_target: String = "fr"
 }
 
 ------------------------------------------------------------
@@ -328,6 +340,7 @@ rule AccessibilityChanges {
 rule HotkeyStartsDictation {
     when: HotkeyPressedToStart(target_bundle_id?, active_input_source)
     let profile = Profile{bundle_id: target_bundle_id}
+    let mode = TranslationMode{bundle_id: target_bundle_id}
     requires: app.current.count = 0
     requires: app.model_state = ready
     requires: app.microphone = granted
@@ -343,7 +356,7 @@ rule HotkeyStartsDictation {
             previous_input_source: active_input_source,
             committed: "",
             marked: "",
-            translate_to: null
+            translate_to: if exists mode: mode.target else: null
         )
         if exists profile and profile.key_before_start != none:
             KeyPressed(profile.key_before_start)
@@ -456,25 +469,139 @@ rule TextHeard {
 }
 
 ------------------------------------------------------------
--- Rules: translation (0.2.0)
+-- Rules: voice commands and translation
 ------------------------------------------------------------
 
--- The first text Diva would show starts with the keyword: "French" or
--- "Französisch", in any case, with or without punctuation after it, as
--- the recognizer writes it. Diva's recognition layer checks only the
--- first shown text of a dictation (after first_text_after_speech) and
--- then reports TranslationKeywordHeard instead of that TextRecognized;
--- the keyword itself is never shown, committed or translated. Without
--- the keyword at that point the dictation stays untranslated, as in
--- 0.1. I speak any language the recognizer knows; the translation
--- detects it.
-rule TranslationKeywordFound {
-    when: TranslationKeywordHeard(d)
+-- Voice commands. The first text Diva would show of a dictation (after
+-- first_text_after_speech) may start with a command: the wake word
+-- "Diva" followed by a translation phrase. Diva's recognition layer
+-- checks it there and only there, and reports VoiceCommandHeard instead
+-- of that TextRecognized; the command words are never shown, committed
+-- or translated, and whatever follows them is the dictation's text.
+-- While the text so far could still grow into a command ("Diva,
+-- trans…"), Diva keeps showing the placeholder and waits; at stop the
+-- final text decides.
+--
+-- Matching is a small grammar, not a list of fixed sentences, so natural
+-- variants work: case, punctuation and "please" don't matter, "to" and
+-- "into" are the same, "translate" also counts as "translating" or
+-- "translation" where English allows it. The wake word also matches what
+-- the recognizer makes of it ("Deva", "Diwa", "Diba" and the like; the
+-- build collects the forms it sees). <language> is the English name of a
+-- language Apple's Translation framework supports ("French", "Spanish",
+-- "German", "Japanese", …). Examples per command, not exhaustive:
+--   once: "Diva, translate to <language>", "Diva, translate this into
+--     <language>", "Diva, in <language>"
+--   always: "Diva, always translate to <language>", "Diva, translate
+--     everything to <language>", "Diva, keep translating to <language>",
+--     "Diva, from now on translate to <language>", "Diva, switch to
+--     <language>"
+--   keywords_on: "Diva, translation on", "Diva, turn on translation",
+--     "Diva, turn translation on", "Diva, start translating", "Diva,
+--     enable translation"
+--   off: "Diva, translation off", "Diva, turn off translation", "Diva,
+--     turn translation off", "Diva, stop translating", "Diva,
+--     translation stop", "Diva, disable translation", "Diva, no more
+--     translation"
+-- Without "Diva" first, nothing is a command; a sentence may start with
+-- any word, "French" included.
+
+rule CommandTranslateOnce {
+    when: VoiceCommandHeard(d, command, language?)
     requires: d.status = listening
-    requires: d.translate_to = null
     requires: d.committed = ""
-    ensures: d.translate_to = config.translation_target
+    requires: command = once
+    ensures:
+        CommandTonePlayed()
+        d.translate_to = language
+
+    -- Only this dictation; a mode of this app is left as it is.
 }
+
+rule CommandTranslateAlways {
+    when: VoiceCommandHeard(d, command, language?)
+    let mode = TranslationMode{bundle_id: d.target_bundle_id}
+    requires: d.status = listening
+    requires: d.committed = ""
+    requires: command = always
+    ensures:
+        CommandTonePlayed()
+        if exists mode:
+            mode.target = language
+        else:
+            TranslationMode.created(bundle_id: d.target_bundle_id, target: language)
+        d.translate_to = language
+}
+
+rule CommandKeywordsOn {
+    when: VoiceCommandHeard(d, command, language?)
+    let mode = TranslationMode{bundle_id: d.target_bundle_id}
+    requires: d.status = listening
+    requires: d.committed = ""
+    requires: command = keywords_on
+    ensures:
+        CommandTonePlayed()
+        if exists mode:
+            mode.target = null
+        else:
+            TranslationMode.created(bundle_id: d.target_bundle_id, target: null)
+        d.translate_to = null
+
+    -- From the next dictation on, a language name as the first word
+    -- ("French, …") translates that dictation (KeywordHeard).
+}
+
+rule CommandTranslationOff {
+    when: VoiceCommandHeard(d, command, language?)
+    let mode = TranslationMode{bundle_id: d.target_bundle_id}
+    requires: d.status = listening
+    requires: d.committed = ""
+    requires: command = off
+    ensures:
+        CommandTonePlayed()
+        if exists mode:
+            not exists mode
+        d.translate_to = null
+}
+
+-- Keyword mode in this app: the first shown text starts with a language
+-- name (English, as the recognizer writes it, any case, punctuation
+-- after it allowed). Checked at the same point as commands; the language
+-- name is never shown, committed or translated.
+rule KeywordHeard {
+    when: TranslationKeywordHeard(d, language)
+    let mode = TranslationMode{bundle_id: d.target_bundle_id}
+    requires: d.status = listening
+    requires: d.committed = ""
+    requires: exists mode
+    requires: mode.target = null
+    ensures: d.translate_to = language
+}
+
+-- "Diva" plus something that is no known command, or a language that is
+-- not supported: the warning tone, and the text is shown as heard,
+-- untranslated and with the command words, so I see what went wrong and
+-- can delete it. Modes stay as they were.
+rule CommandNotUnderstood {
+    when: VoiceCommandNotUnderstood(d)
+    requires: d.status = listening
+    ensures: WarningTonePlayed()
+}
+
+-- A dictation that is only a command commits nothing (an empty commit)
+-- and still presses the profile's key after commit: in WoW, Return closes
+-- the chat the key before start opened. The command tone is a short
+-- system sound of its own, clearly not the warning tone.
+
+-- The placeholder shows the mode: while a dictation translates, "…"
+-- reads "<CODE> …" with the target's language code in capitals ("FR
+-- …"); in keyword mode without a language heard yet it reads "TR …".
+-- d.marked stays "…" for the rules; only its display carries the
+-- prefix.
+
+-- The source language is detected from the text for each translation;
+-- a language pair whose data is not installed counts as
+-- TranslationFailed.
 
 -- While translating, nothing is committed before stop: a translation of
 -- a growing sentence changes word order, so even confirmed words may
@@ -500,9 +627,9 @@ rule TranslationShown {
     -- dropped, so the marked text never steps back.
 }
 
--- French is not available for translation (not added in System
--- Settings, or the framework fails): Diva says so with the tone and
--- goes on without translation, keyword still left out.
+-- The target or the spoken language is not available for translation
+-- (not added in System Settings, or the framework fails): Diva says so with the tone and
+-- goes on without translation, command words still left out.
 rule TranslationUnavailable {
     when: TranslationFailed(d, reason)
     requires: d.status in {listening, committing}
@@ -734,7 +861,9 @@ surface SystemEvents {
             FocusLeft(d)
             TextRecognized(d, confirmed, volatile, speech_heard)
             FinalTextRecognized(d, rest)
-            TranslationKeywordHeard(d)
+            VoiceCommandHeard(d, command, language?)
+            VoiceCommandNotUnderstood(d)
+            TranslationKeywordHeard(d, language)
             TranslationReady(d, translated)
             FinalTranslationReady(d, translated)
             TranslationFailed(d, reason)
