@@ -227,6 +227,31 @@ final class EarlyCommitTests: XCTestCase {
         XCTAssertEqual(e.remainder(of: "later"), "later")   // nothing is held back after that
     }
 
+    /// Review finding: "foo bar" inserted at the request, then only "foo" confirmed
+    /// mid-dictation, then a mark of "bar", then the stop. No word twice, none lost.
+    func testAConfirmedStartOfTheInsertedTextAddsNothingAndTheRestStaysShownOnce() {
+        var e = EarlyCommit()
+        var field = ""
+        field += e.request(marked: "foo bar") ?? ""            // the client's request
+        field += e.remainder(of: "foo")                        // textCommittedIntoField: "foo"
+        XCTAssertEqual(field, "foo bar")
+        XCTAssertEqual(e.shown("bar"), "")                     // the next mark shows nothing again
+        XCTAssertEqual(e.shown("bar baz"), " baz")             // more speech is added after it
+        field += e.remainder(of: "bar baz")                    // the stop
+        XCTAssertEqual(field, "foo bar baz")
+    }
+
+    func testEveryConfirmInTurnAndThenTheStopAddsOnlyWhatGoesBeyond() {
+        var e = EarlyCommit()
+        var field = e.request(marked: "a b c") ?? ""
+        field += e.remainder(of: "a")
+        field += e.remainder(of: "b")
+        XCTAssertEqual(field, "a b c")
+        field += e.remainder(of: "c d")                        // beyond the insertion: " d" only
+        XCTAssertEqual(field, "a b c d")
+        XCTAssertEqual(e.remainder(of: "e"), "e")              // nothing is held back after that
+    }
+
     func testASecondRequestInsertsOnlyWhatIsNew() {
         var e = EarlyCommit()
         XCTAssertEqual(e.request(marked: "Das ist"), "Das ist")
@@ -315,36 +340,46 @@ final class FieldRetryTests: XCTestCase {
 final class LeadingSpaceTests: XCTestCase {
     func testASpaceWhenTheCharacterBeforeIsNotWhitespace() {
         var l = LeadingSpace()
-        l.decide(field: 1, before: ".")
+        l.decide(field: 1, before: .character("."))
         XCTAssertEqual(l.applied(to: "Donc"), " Donc") // "plaisir.Donc", 30 Nov
     }
 
     func testNoSpaceAfterWhitespaceOrInAnEmptyField() {
-        var a = LeadingSpace(); a.decide(field: 1, before: " ")
+        var a = LeadingSpace(); a.decide(field: 1, before: .character(" "))
         XCTAssertEqual(a.applied(to: "Donc"), "Donc")
-        var b = LeadingSpace(); b.decide(field: 1, before: "\n")
+        var b = LeadingSpace(); b.decide(field: 1, before: .character("\n"))
         XCTAssertEqual(b.applied(to: "Donc"), "Donc")
-        var c = LeadingSpace(); c.decide(field: 1, before: nil) // empty or unknown, nothing committed before
+        var c = LeadingSpace(); c.decide(field: 1, before: .unknown) // empty or unknown, nothing committed before
         XCTAssertEqual(c.applied(to: "Donc"), "Donc")
     }
 
     func testNoSpaceBeforePunctuationOrAnExistingSpace() {
-        var l = LeadingSpace(); l.decide(field: 1, before: "a")
+        var l = LeadingSpace(); l.decide(field: 1, before: .character("a"))
         XCTAssertEqual(l.applied(to: ", und"), ", und")
         XCTAssertEqual(l.applied(to: "?"), "?")
         XCTAssertEqual(l.applied(to: " und"), " und")
         XCTAssertEqual(l.applied(to: ""), "")
     }
 
-    func testAFieldThatDoesNotSayUsesWhatDivaCommittedThere() {
+    /// Review finding: an empty Claude field after sending reports position 0;
+    /// the memory of the last commit must not add a space there.
+    func testAnEmptyFieldReportedAtTheStartGetsNoSpaceWhateverWasCommittedBefore() {
         var l = LeadingSpace()
-        l.decide(field: 7, before: nil)
         l.committed("Das war es.", field: 7)
         l.begin()
-        l.decide(field: 7, before: nil)
+        l.decide(field: 7, before: .startOfField)
+        XCTAssertEqual(l.applied(to: "Noch"), "Noch")
+    }
+
+    func testAFieldThatDoesNotSayUsesWhatDivaCommittedThere() {
+        var l = LeadingSpace()
+        l.decide(field: 7, before: .unknown)
+        l.committed("Das war es.", field: 7)
+        l.begin()
+        l.decide(field: 7, before: .unknown)
         XCTAssertEqual(l.applied(to: "Noch"), " Noch")
         l.begin()
-        l.decide(field: 8, before: nil) // another field: nothing known
+        l.decide(field: 8, before: .unknown) // another field: nothing known
         XCTAssertEqual(l.applied(to: "Noch"), "Noch")
     }
 
@@ -352,20 +387,20 @@ final class LeadingSpaceTests: XCTestCase {
         var l = LeadingSpace()
         l.committed("Ende.", field: 7)
         l.begin()
-        l.decide(field: 7, before: " ")
+        l.decide(field: 7, before: .character(" "))
         XCTAssertEqual(l.applied(to: "Noch"), "Noch")
     }
 
     func testOnlyTheFirstTextGetsTheSpace() {
-        var l = LeadingSpace(); l.decide(field: 1, before: "a")
+        var l = LeadingSpace(); l.decide(field: 1, before: .character("a"))
         XCTAssertEqual(l.applied(to: "Hallo"), " Hallo")
         l.committed(" Hallo", field: 1)
         XCTAssertEqual(l.applied(to: "wie"), "wie") // the next chunk carries its own joining space
     }
 
     func testTheDecisionIsMadeOncePerDictation() {
-        var l = LeadingSpace(); l.decide(field: 1, before: "a")
-        l.decide(field: 1, before: " ") // a later look sees the placeholder, not the field
+        var l = LeadingSpace(); l.decide(field: 1, before: .character("a"))
+        l.decide(field: 1, before: .character(" ")) // a later look sees the placeholder, not the field
         XCTAssertEqual(l.applied(to: "Hallo"), " Hallo")
     }
 }

@@ -107,10 +107,14 @@ public struct FieldTracker: Equatable, Sendable {
 /// drops it when it is committed 200 ms later, after the focus decision
 /// (30 Nov 14:42:25: asked, detached, Finder attached, committed). So the
 /// committable marked text is inserted at the request. A client that only
-/// bounces keeps the dictation going: what the app sends next contains that
-/// text, which is then not inserted again.
+/// bounces keeps the dictation going: what the app sends next (confirmed
+/// text, marks, the final text) contains that text, which is then not
+/// inserted again.
 public struct EarlyCommit: Equatable, Sendable {
-    private var inserted = ""
+    /// What the field holds from an early insertion that the app has not
+    /// committed itself yet. Committed text and shown marks are taken from it
+    /// in order, so nothing is inserted twice and nothing is left out.
+    private var pending = ""
 
     public init() {}
 
@@ -118,25 +122,36 @@ public struct EarlyCommit: Equatable, Sendable {
     public mutating func request(marked: String) -> String? {
         let rest = shown(marked)
         guard !rest.isEmpty else { return nil }
-        inserted += rest
+        pending += rest
         return rest
     }
 
-    /// `text` is what the app wants in the field in place of the marked text:
-    /// without what went in at the request. When the text does not start with
-    /// it (the recognizer revised it), it is inserted whole and the earlier
-    /// insertion stays.
+    /// `text` is what the app commits into the field. Returns what still has to
+    /// be inserted. A commit that only covers the start of the early insertion
+    /// inserts nothing and leaves the rest pending ("foo bar" inserted, then
+    /// "foo" confirmed); one that goes beyond it inserts only the extra. When
+    /// the text does not fit (the recognizer revised it), it is inserted whole
+    /// and the earlier insertion stays.
     public mutating func remainder(of text: String) -> String {
-        defer { inserted = "" }
-        return text.hasPrefix(inserted) ? String(text.dropFirst(inserted.count)) : text
+        if text.hasPrefix(pending) {
+            defer { pending = "" }
+            return String(text.dropFirst(pending.count))
+        }
+        if pending.hasPrefix(text) {
+            pending = String(pending.dropFirst(text.count).drop { $0.isWhitespace })
+            return ""
+        }
+        pending = ""
+        return text
     }
 
     /// The marked text to show while an early insertion stands.
     public func shown(_ text: String) -> String {
-        text.hasPrefix(inserted) ? String(text.dropFirst(inserted.count)) : text
+        if text.hasPrefix(pending) { return String(text.dropFirst(pending.count)) }
+        return pending.hasPrefix(text) ? "" : text
     }
 
-    public mutating func reset() { inserted = "" }
+    public mutating func reset() { pending = "" }
 }
 
 /// Whether a field check that found no field tries once more with the app
@@ -173,13 +188,23 @@ public struct LeadingSpace: Equatable, Sendable {
     /// A dictation starts: decide again at its first text.
     public mutating func begin() { wanted = nil }
 
-    /// `before`: the character before the cursor as the field reports it, nil
-    /// when it does not say (or the field is empty there: then Diva's own
-    /// memory decides, which is empty for a new field).
-    public mutating func decide(field: Int, before: Character?) {
+    /// What the field says stands before the cursor.
+    public enum Before: Equatable, Sendable {
+        case character(Character)
+        /// The cursor is at the start (an empty field): nothing to run into, and
+        /// the memory of Diva's last commit does not apply (the field was cleared).
+        case startOfField
+        /// The field does not say: Diva's own memory decides, which is empty for a new field.
+        case unknown
+    }
+
+    public mutating func decide(field: Int, before: Before) {
         guard wanted == nil else { return }
-        let c = before ?? lastCommitted[field]
-        wanted = c.map { !$0.isWhitespace } ?? false
+        switch before {
+        case let .character(c): wanted = !c.isWhitespace
+        case .startOfField: wanted = false
+        case .unknown: wanted = lastCommitted[field].map { !$0.isWhitespace } ?? false
+        }
     }
 
     public var isDecided: Bool { wanted != nil }

@@ -192,14 +192,17 @@ final class DivaIMEController: IMKInputController {
         return true
     }
 
-    /// The character before the marked text, or before the cursor when nothing
-    /// is marked; nil when the field does not say (or nothing stands before it).
-    private func characterBeforeCursor() -> Character? {
-        guard let input = client() as IMKTextInput? else { return nil }
+    /// What stands before the marked text, or before the cursor when nothing is
+    /// marked: a character, the start of the field (position 0), or nothing
+    /// reported (no position, or no text for it).
+    private func characterBeforeCursor() -> LeadingSpace.Before {
+        guard let input = client() as IMKTextInput? else { return .unknown }
         let marked = input.markedRange()
         let start = marked.location != NSNotFound ? marked.location : input.selectedRange().location
-        guard start != NSNotFound, start > 0 else { return nil }
-        return input.attributedSubstring(from: NSRange(location: start - 1, length: 1))?.string.first
+        guard start != NSNotFound else { return .unknown }
+        guard start > 0 else { return .startOfField }
+        guard let c = input.attributedSubstring(from: NSRange(location: start - 1, length: 1))?.string.first else { return .unknown }
+        return .character(c)
     }
 
     /// The dictation's first committable text gets the space in front that
@@ -209,7 +212,11 @@ final class DivaIMEController: IMKInputController {
         if !Session.spacing.isDecided {
             let before = characterBeforeCursor()
             Session.spacing.decide(field: id, before: before)
-            log("before the cursor: \(before.map { "\"\($0)\"" } ?? "nothing reported")")
+            switch before {
+            case let .character(c): log("before the cursor: \"\(c)\"")
+            case .startOfField: log("before the cursor: start of the field (position 0 reported), no space")
+            case .unknown: log("before the cursor: nothing reported, using the last text Diva committed there")
+            }
         }
         return Session.spacing.applied(to: text)
     }

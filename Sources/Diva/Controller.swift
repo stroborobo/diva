@@ -112,10 +112,18 @@ final class Controller: ObservableObject {
     }
 
     /// Every tone is Diva's own, synthesized (spec 0.4.4).
-    private var playing: NSSound?
+    /// Each tone is kept until it has finished: a second tone must not release
+    /// (and so cut) the one still sounding.
+    private var playing: [NSSound] = []
     private func playTone(_ tone: Tone) {
-        playing = NSSound(data: ToneSynth.wav(tone))
-        playing?.play()
+        guard let sound = NSSound(data: ToneSynth.wav(tone)) else { return }
+        playing.append(sound)
+        sound.play()
+        let keep = sound.duration + 0.2
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(keep))
+            self?.playing.removeAll { $0 === sound }
+        }
     }
 
     /// SIGTERM (make install, logout, Activity Monitor) goes the way of Quit:
