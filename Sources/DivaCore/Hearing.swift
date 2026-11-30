@@ -61,10 +61,12 @@ public struct Speech: Equatable, Sendable {
     }
 
     /// At the stop: the samples not rated yet, short of a chunk, go on as
-    /// they are; they may hold the last word.
+    /// they are; they may hold the last word. Without any speech before them
+    /// they are not passed on: the recognizer made "Thank you." of a 0.2 s
+    /// press without a word (spec 0.4.4).
     public mutating func flush() -> [Float] {
         defer { pending = [] }
-        return pending
+        return speechChunks > 0 ? pending : []
     }
 }
 

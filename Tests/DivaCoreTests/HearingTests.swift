@@ -33,6 +33,23 @@ final class SpeechTests: XCTestCase {
         XCTAssertEqual(pass([0.1, 0.1, 0.1, 0.9]).passed, [2, 3])
     }
 
+    func testAPressWithoutSpeechPassesNothingOnAtTheStop() {
+        var s = Speech()
+        s.append([Float](repeating: 0.5, count: Speech.chunkSamples / 2)) // 0.2 s, not even a chunk
+        XCTAssertEqual(s.flush(), [])
+        var h = Hearing()
+        h.append([Float](repeating: 0.5, count: Speech.chunkSamples / 2))
+        h.flush()
+        XCTAssertTrue(h.segment.isEmpty)
+    }
+
+    func testTheTailAfterSpeechStillGoesOnAtTheStop() {
+        var s = Speech()
+        s.append([Float](repeating: 0.5, count: Speech.chunkSamples + 100))
+        _ = s.rated(probability: 0.9)
+        XCTAssertEqual(s.flush().count, 100)
+    }
+
     func testNoiseBelowTheThresholdIsNotSpeech() {
         let (passed, s) = pass([0.4, 0.3, 0.45, 0.2])
         XCTAssertEqual(passed, [])
