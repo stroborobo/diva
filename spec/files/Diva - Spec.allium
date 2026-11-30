@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.3
+-- version: 0.4.4
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -150,11 +150,12 @@ enum Reactivation { never | when_no_field | always }
 enum TranslationCommand { once | always | keywords_on | off }
 
 -- Diva's short tones, each different so I can tell them apart without
--- looking. command and warning stay the system sounds as built. start,
--- end and aborted are Diva's own: synthesized from the numbers below,
+-- looking. All are Diva's own: synthesized from the numbers below,
 -- never a recorded or third-party sound file (the macOS dictation beeps
 -- were the model by ear only; system sounds like Glass and Sosumi were
--- far too loud). Each tone is one note:
+-- far too loud). warning plays the aborted tone: both say "something
+-- went wrong", and one sound for both is enough. Each tone is one note,
+-- except command (below the table):
 --   - pitch: sine at the base frequency, plus the listed partials
 --     (multiple of the base, level relative to the base, extra decay of
 --     that partial in dB per ms from the first sample)
@@ -170,6 +171,11 @@ enum TranslationCommand { once | always | keywords_on | off }
 --   | end     | 784 Hz | ×4 at -40 dB                 | 25 ms  | none            | 0.13 dB/ms  | 0.40 |
 --   | aborted | 416 Hz | ×3.96 at -15 dB, 0.04 dB/ms; | 8 ms   | 150 ms at       | 0.12 dB/ms  | 0.23 |
 --   |         |        | ×10.67 at -29 dB, 0.07 dB/ms |        | 0.03 dB/ms      |             |      |
+--   command: three notes rising, C E G, each as start's note (×4 at
+--     -40 dB, 8 ms attack): 523 Hz at 0 ms and 659 Hz at 70 ms, both
+--     decaying at 0.4 dB/ms; 784 Hz at 140 ms decaying at 0.18 dB/ms; the
+--     notes overlap and add up; the sum scaled to a peak of 0.40. It says
+--     "command accepted"; the system sound Tink sounded like an error.
 -- I chose them by ear from variants on 30 November; 0.4.2 raised the
 -- peaks by about 2.5 dB (0.30 was a little too quiet).
 enum Tone { start | end | aborted | command | warning }
@@ -478,7 +484,9 @@ rule FieldCheckedWhileQuitting {
 -- into the field at once; the rest stays marked. Volatile is held steady
 -- before it gets here: it changes only when config.steady_decodes
 -- decodes in a row agree on it, and silence and noise are not decoded at
--- all. Showing every decode made the marked text flicker.
+-- all, also not at stop: a dictation without speech commits nothing (the
+-- recognizer made "Thank you." of a 0.2 s press without a word, 30
+-- November). Showing every decode made the marked text flicker.
 rule TextHeard {
     when: TextRecognized(d, confirmed, volatile, speech_heard)
     requires: d.status = listening
@@ -671,8 +679,8 @@ rule RejectedDictationEnds {
 
 -- A dictation that is only a command commits nothing (an empty commit)
 -- and still presses the profile's key after commit: in WoW, Return closes
--- the chat the key before start opened. The command tone is a short
--- system sound of its own, clearly not the warning tone.
+-- the chat the key before start opened. The command tone (see Tone) is
+-- clearly not the warning tone.
 
 -- The placeholder shows the mode: while a dictation translates, "…"
 -- reads "<CODE> …" with the target's language code in capitals ("FR
