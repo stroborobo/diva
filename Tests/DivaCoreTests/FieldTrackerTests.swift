@@ -311,3 +311,61 @@ final class FieldRetryTests: XCTestCase {
         XCTAssertTrue(FieldRetry.shouldRetry(found: false, firstSinceStart: true, secondsSinceLastEnd: nil, profileReactivates: false))
     }
 }
+
+final class LeadingSpaceTests: XCTestCase {
+    func testASpaceWhenTheCharacterBeforeIsNotWhitespace() {
+        var l = LeadingSpace()
+        l.decide(field: 1, before: ".")
+        XCTAssertEqual(l.applied(to: "Donc"), " Donc") // "plaisir.Donc", 30 Nov
+    }
+
+    func testNoSpaceAfterWhitespaceOrInAnEmptyField() {
+        var a = LeadingSpace(); a.decide(field: 1, before: " ")
+        XCTAssertEqual(a.applied(to: "Donc"), "Donc")
+        var b = LeadingSpace(); b.decide(field: 1, before: "\n")
+        XCTAssertEqual(b.applied(to: "Donc"), "Donc")
+        var c = LeadingSpace(); c.decide(field: 1, before: nil) // empty or unknown, nothing committed before
+        XCTAssertEqual(c.applied(to: "Donc"), "Donc")
+    }
+
+    func testNoSpaceBeforePunctuationOrAnExistingSpace() {
+        var l = LeadingSpace(); l.decide(field: 1, before: "a")
+        XCTAssertEqual(l.applied(to: ", und"), ", und")
+        XCTAssertEqual(l.applied(to: "?"), "?")
+        XCTAssertEqual(l.applied(to: " und"), " und")
+        XCTAssertEqual(l.applied(to: ""), "")
+    }
+
+    func testAFieldThatDoesNotSayUsesWhatDivaCommittedThere() {
+        var l = LeadingSpace()
+        l.decide(field: 7, before: nil)
+        l.committed("Das war es.", field: 7)
+        l.begin()
+        l.decide(field: 7, before: nil)
+        XCTAssertEqual(l.applied(to: "Noch"), " Noch")
+        l.begin()
+        l.decide(field: 8, before: nil) // another field: nothing known
+        XCTAssertEqual(l.applied(to: "Noch"), "Noch")
+    }
+
+    func testTheFieldsOwnAnswerBeatsTheMemory() {
+        var l = LeadingSpace()
+        l.committed("Ende.", field: 7)
+        l.begin()
+        l.decide(field: 7, before: " ")
+        XCTAssertEqual(l.applied(to: "Noch"), "Noch")
+    }
+
+    func testOnlyTheFirstTextGetsTheSpace() {
+        var l = LeadingSpace(); l.decide(field: 1, before: "a")
+        XCTAssertEqual(l.applied(to: "Hallo"), " Hallo")
+        l.committed(" Hallo", field: 1)
+        XCTAssertEqual(l.applied(to: "wie"), "wie") // the next chunk carries its own joining space
+    }
+
+    func testTheDecisionIsMadeOncePerDictation() {
+        var l = LeadingSpace(); l.decide(field: 1, before: "a")
+        l.decide(field: 1, before: " ") // a later look sees the placeholder, not the field
+        XCTAssertEqual(l.applied(to: "Hallo"), " Hallo")
+    }
+}

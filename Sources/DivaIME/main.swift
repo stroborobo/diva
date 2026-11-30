@@ -18,6 +18,8 @@ final class Session {
     nonisolated(unsafe) static var marked = ""
     /// Marked text inserted because the client asked to commit (see EarlyCommit).
     nonisolated(unsafe) static var early = EarlyCommit()
+    /// The space before a dictation's first text (see LeadingSpace).
+    nonisolated(unsafe) static var spacing = LeadingSpace()
     /// Kept so the tone is not freed while it plays.
     nonisolated(unsafe) static var tone: NSSound?
     /// Runs while a dictation does: ends it when the app is gone (see AppWatch).
@@ -55,6 +57,7 @@ func sendToApp(_ id: Wire.ToApp) {
     Session.refused = false
     Session.marked = ""
     Session.early.reset()
+    Session.spacing.begin()
     Session.tracker.begin(frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     var watch = AppWatch()
     let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -189,8 +192,31 @@ final class DivaIMEController: IMKInputController {
         return true
     }
 
+    /// The character before the marked text, or before the cursor when nothing
+    /// is marked; nil when the field does not say (or nothing stands before it).
+    private func characterBeforeCursor() -> Character? {
+        guard let input = client() as IMKTextInput? else { return nil }
+        let marked = input.markedRange()
+        let start = marked.location != NSNotFound ? marked.location : input.selectedRange().location
+        guard start != NSNotFound, start > 0 else { return nil }
+        return input.attributedSubstring(from: NSRange(location: start - 1, length: 1))?.string.first
+    }
+
+    /// The dictation's first committable text gets the space in front that
+    /// keeps it from running into the text before it; decided once per dictation.
+    private func spaced(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        if !Session.spacing.isDecided {
+            let before = characterBeforeCursor()
+            Session.spacing.decide(field: id, before: before)
+            log("before the cursor: \(before.map { "\"\($0)\"" } ?? "nothing reported")")
+        }
+        return Session.spacing.applied(to: text)
+    }
+
     func show(_ text: String, committable: Bool = true) {
         guard clientIsTheField() else { return }
+        let text = committable ? spaced(text) : text
         Session.marked = committable ? text : ""
         let shown = Session.early.shown(text)
         // Like Apple's dictation: underlined, the cursor at the end, never selected.
@@ -204,7 +230,9 @@ final class DivaIMEController: IMKInputController {
 
     func commit(_ text: String) {
         guard clientIsTheField() else { return }
+        let text = spaced(text)
         log("commit, \(text.count) characters")
+        Session.spacing.committed(text, field: id)
         Session.marked = ""
         let rest = Session.early.remainder(of: text)
         if rest.isEmpty { show("") } else { client()?.insertText(rest, replacementRange: notFound) }

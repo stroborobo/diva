@@ -155,3 +155,47 @@ public enum FieldRetry {
         return firstSinceStart || (secondsSinceLastEnd.map { $0 < afterEnd } ?? false)
     }
 }
+
+/// One space before a dictation's first text when the character before the
+/// cursor is not whitespace and the field is not empty there (spec 0.4.7), so
+/// two dictations do not run together ("plaisir.Donc"). A text that starts
+/// with punctuation gets none. A field that does not tell what stands before
+/// the cursor (Electron may not) counts as the last character Diva committed
+/// into the same field.
+public struct LeadingSpace: Equatable, Sendable {
+    /// Decided at the first text of a dictation.
+    private var wanted: Bool?
+    /// The last character Diva committed, per field (the input method's client).
+    private var lastCommitted: [Int: Character] = [:]
+
+    public init() {}
+
+    /// A dictation starts: decide again at its first text.
+    public mutating func begin() { wanted = nil }
+
+    /// `before`: the character before the cursor as the field reports it, nil
+    /// when it does not say (or the field is empty there: then Diva's own
+    /// memory decides, which is empty for a new field).
+    public mutating func decide(field: Int, before: Character?) {
+        guard wanted == nil else { return }
+        let c = before ?? lastCommitted[field]
+        wanted = c.map { !$0.isWhitespace } ?? false
+    }
+
+    public var isDecided: Bool { wanted != nil }
+
+    /// `text` with the space in front, when it is wanted and `text` starts with
+    /// a letter, digit or the like. Texts that start with a space already stay.
+    public func applied(to text: String) -> String {
+        guard wanted == true, let first = text.first, !first.isWhitespace, !first.isPunctuation else { return text }
+        return " " + text
+    }
+
+    /// Text went into the field for good: the dictation's first text is done
+    /// (what comes after continues it) and the last character is remembered.
+    public mutating func committed(_ text: String, field: Int) {
+        guard let last = text.last else { return }
+        lastCommitted[field] = last
+        wanted = false
+    }
+}
