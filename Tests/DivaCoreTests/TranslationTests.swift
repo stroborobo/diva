@@ -459,3 +459,24 @@ final class SplitWakeWordTests: XCTestCase {
         XCTAssertEqual(g.stripped("Die war Translation aus. Hallo"), "Hallo")
     }
 }
+
+/// Every verb of a command also counts in its "-ed" form (spec 0.4.8).
+final class PastTenseVerbTests: XCTestCase {
+    func testEveryVerbCountsInItsEdForm() {
+        XCTAssertEqual(VoiceCommand.parse("Diva switched to French"), .command(.always, language: "fr", rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva turned translation off"), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva turned off translation"), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva kept translating to French"), .command(.always, language: "fr", rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva started translation"), .command(.keywordsOn, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva enabled translation"), .command(.keywordsOn, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva disabled translation"), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva stopped translation"), .command(.off, language: nil, rest: ""))
+    }
+
+    func testAPastFormStillGrows() {
+        for said in ["Diva switche", "Diva turne", "Diva stopp"] {
+            let r = VoiceCommand.parse(said)
+            XCTAssertTrue(r == .incomplete || r == .growingWake, "\(said): \(r)")
+        }
+    }
+}

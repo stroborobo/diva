@@ -57,10 +57,20 @@ public enum VoiceCommand {
     /// `word` is normalised; `raw` is as heard, for words still being spoken.
     struct Token { var word: String; var raw: String; var end: String.Index }
 
+    /// Every verb of a command, which the recognizer also writes in the past
+    /// tense when the t or d at the word boundary swallows the next sound
+    /// ("Diva, always translated to French", "Diva Stopped Translating").
+    static let verbs: [String: String] = [
+        "translate": "translated", "stop": "stopped", "switch": "switched", "turn": "turned",
+        "keep": "kept", "start": "started", "enable": "enabled", "disable": "disabled",
+    ]
+
     /// Words the recognizer writes for another: "into" for "to", German "an" for
     /// "on", "aus" and "auf" for "off" (spec 0.4.3), "of" for "off" (seen in the
-    /// recordings of 30 November), "stopped" for "stop" (spec 0.4.7).
-    static let aliases: [String: String] = ["into": "to", "an": "on", "aus": "off", "auf": "off", "of": "off", "stopped": "stop"]
+    /// recordings of 30 November), and the past tense of each command verb (spec 0.4.8).
+    static let aliases: [String: String] =
+        ["into": "to", "an": "on", "aus": "off", "auf": "off", "of": "off"]
+        .merging(verbs.map { ($0.value, $0.key) }) { a, _ in a }
 
     /// Runs of letters, lowercased; aliases count as their word, "please" is dropped.
     static func tokens(_ text: String) -> [Token] {

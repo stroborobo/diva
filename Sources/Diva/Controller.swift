@@ -66,6 +66,7 @@ final class Controller: ObservableObject {
 
     func start() {
         DivaLog.rotateIfLarge()
+        Self.deleteOldRecordings()
         handleTermination()
         ime.listen { [weak self] in self?.send(.focusLeft) }
         if let failure = hotkey.register({ [weak self] in self?.hotkeyPressed() }) {
@@ -409,6 +410,17 @@ final class Controller: ObservableObject {
         return false
     }
 
+    /// Deletes recordings older than 30 days (spec 0.4.8); at the start and after each new one.
+    nonisolated private static func deleteOldRecordings() {
+        Task.detached {
+            let fm = FileManager.default
+            guard let names = try? fm.contentsOfDirectory(atPath: Recording.folder.path) else { return }
+            let old = Recording.expired(names, now: Date())
+            for name in old { try? fm.removeItem(at: Recording.folder.appendingPathComponent(name)) }
+            if !old.isEmpty { DivaLog.write("app", "recordings deleted (older than \(Recording.keepDays) days): \(old.count) files") }
+        }
+    }
+
     /// Writes the dictation's audio and results to Recordings/ (test phase;
     /// off with `defaults write de.stroborobo.Diva keepRecordings -bool false`).
     private func keepRecording(_ summary: Recognizer.Summary, committed: String) {
@@ -424,6 +436,7 @@ final class Controller: ObservableObject {
                                          language: language, results: summary.results, committed: committed)
                     .write(to: dir.appendingPathComponent(stem + ".txt"), atomically: true, encoding: .utf8)
                 DivaLog.write("app", "recording kept: \(stem).wav")
+                Self.deleteOldRecordings()
             } catch {
                 DivaLog.write("app", "recording not written: \(error.localizedDescription)")
             }

@@ -1,6 +1,7 @@
 // Recordings for the test phase: per dictation the audio as WAV and every
 // recognizer result with its time, so a dictation can be replayed headless
-// (make replay). Stays on this Mac; nothing deletes them.
+// (make replay). Stays on this Mac; files older than 30 days are deleted
+// (spec 0.4.8).
 import Foundation
 
 public enum Recording {
@@ -26,12 +27,27 @@ public enum Recording {
     public static func stem(_ date: Date) -> String { stemFormat.string(from: date) }
 
     // DateFormatter is expensive to make; formatting from it is thread safe.
-    private nonisolated(unsafe) static let stemFormat: DateFormatter = {
+    nonisolated(unsafe) static let stemFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HHmmss"
         return f
     }()
+
+    public static let keepDays = 30
+
+    /// The files (`.wav`, `.txt`) whose name's date is more than `keepDays` before
+    /// `now`. The name decides, not the file's dates: copying or touching a file
+    /// must not keep it. Other names are never listed.
+    public static func expired(_ names: [String], now: Date) -> [String] {
+        let limit = now.addingTimeInterval(-Double(keepDays) * 86_400)
+        return names.filter { name in
+            let url = URL(fileURLWithPath: name)
+            guard ["wav", "txt"].contains(url.pathExtension),
+                  let date = stemFormat.date(from: url.deletingPathExtension().lastPathComponent) else { return false }
+            return date < limit
+        }
+    }
 
     /// 16-bit mono PCM WAV.
     public static func wav(_ samples: [Float], sampleRate: Int = Audio.sampleRate) -> Data {
