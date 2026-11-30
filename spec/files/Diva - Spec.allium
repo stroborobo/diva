@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.2
+-- version: 0.4.3
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -539,6 +539,11 @@ rule TextHeard {
 --     turn translation off", "Diva, stop translating", "Diva,
 --     translation stop", "Diva, disable translation", "Diva, no more
 --     translation"
+-- The recognizer often writes German words for "on" and "off" (it heard
+-- "translation off" as "translation auf" on 30 November), and I may say
+-- them in German anyway: wherever "on" or "off" stands, "an" counts as
+-- "on", "aus" and "auf" count as "off" ("Diva, translation aus", "Diva,
+-- turn an translation").
 -- Without "Diva" first, nothing is a command; a sentence may start with
 -- any word, "French" included.
 
