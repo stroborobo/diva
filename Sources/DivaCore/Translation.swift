@@ -48,7 +48,7 @@ public enum VoiceCommand {
     }
 
     /// The wake word as the recognizer writes it; the build adds the forms it sees.
-    static let wakeWords: Set<String> = ["diva", "deva", "diwa", "diba", "dewa", "deewa", "dieva"]
+    static let wakeWords: Set<String> = ["diva", "deva", "diwa", "diba", "dewa", "deewa", "dieva", "diver"]
 
     /// `word` is normalised; `raw` is as heard, for words still being spoken.
     struct Token { var word: String; var raw: String; var end: String.Index }
@@ -239,11 +239,21 @@ public struct VoiceGate: Sendable {
         return a.found
     }
 
-    /// `text` without the command words or keyword once they were found: the
-    /// characters they took when first heard, so a revised recognition cannot
-    /// let them leak.
+    /// `text` without the command words or keyword once they were found. The
+    /// words are looked for in `text` as it is now: the characters they took
+    /// when first heard do not fit a text that punctuates or spells them
+    /// differently (30 Nov: "Diva translation aus" became "Diva, translation
+    /// aus." and left "s."). Only when they no longer parse, the characters
+    /// taken when first heard are cut, so a revised recognition cannot let
+    /// them leak.
     public func stripped(_ text: String) -> String {
-        guard stripping != .none else { return text }
+        switch stripping {
+        case .none: return text
+        case .command:
+            if case let .command(_, _, rest) = VoiceCommand.parse(text) { return rest }
+        case .keyword:
+            if let k = VoiceCommand.keyword(text) { return k.rest }
+        }
         return String(text.dropFirst(stripCut).drop { $0.isWhitespace || $0.isPunctuation })
     }
 

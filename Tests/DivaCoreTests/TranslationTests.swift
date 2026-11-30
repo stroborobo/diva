@@ -35,6 +35,8 @@ final class VoiceCommandTests: XCTestCase {
             ("Diva, translation aus", .off, nil),
             ("Diva, translation auf", .off, nil),
             ("Diva, turn translation aus", .off, nil),
+            ("Diver, translate to French", .once, "fr"),
+            ("Diver Translation aus", .off, nil),
             ("Deva, translate to French", .once, "fr"),
             ("Diwa. Translate to French", .once, "fr"),
         ]
@@ -71,7 +73,7 @@ final class VoiceCommandTests: XCTestCase {
         }
         for said in ["Di", "De", "Dee", "D"] { XCTAssertEqual(VoiceCommand.parse(said), .growingWake, said) }
         // a full word that is no wake word, or more text after it, is not growing
-        XCTAssertEqual(VoiceCommand.parse("Dive"), .notCommand)
+        XCTAssertEqual(VoiceCommand.parse("Dove"), .notCommand)
         XCTAssertEqual(VoiceCommand.parse("Di hello"), .notCommand)
         XCTAssertEqual(VoiceCommand.parse("Di "), .growingWake)
     }
@@ -372,5 +374,25 @@ final class GermanOnOffTests: XCTestCase {
         XCTAssertEqual(VoiceCommand.parse("Diva, translation a"), .incomplete)
         XCTAssertEqual(VoiceCommand.parse("Diva, translation au"), .incomplete)
         XCTAssertEqual(VoiceCommand.parse("Diva, turn a"), .incomplete)
+    }
+}
+
+final class CommandResidueTests: XCTestCase {
+    /// 30 Nov 15:17:47: the command matched on "Diva translation aus"; the
+    /// final text was "Diva, translation aus." (a comma more) and the cut by
+    /// characters left "s.".
+    func testAFinalTextThatPunctuatesTheCommandDifferentlyLeavesNothing() {
+        var g = VoiceGate(keywordMode: false)
+        XCTAssertEqual(g.filter(confirmed: "", volatile: "Diva translation aus", speechHeard: 3).found, .command(.off, language: nil))
+        XCTAssertEqual(g.stripped("Diva, translation aus."), "")
+        XCTAssertEqual(g.stripped("Diva, translation aus. Hello"), "Hello")
+    }
+
+    func testARevisedTextThatNoLongerParsesStillGetsTheEarlierWordsCut() {
+        var g = VoiceGate(keywordMode: false)
+        _ = g.filter(confirmed: "", volatile: "Diva translate to French", speechHeard: 3)
+        // "Diva" revised to a word that is no wake word: the characters first taken are cut
+        XCTAssertEqual(g.stripped("Dova translate to French hello"), "French hello")
+        XCTAssertEqual(g.stripped("Diva translate to French hello"), "hello")
     }
 }
