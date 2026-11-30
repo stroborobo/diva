@@ -30,6 +30,11 @@ final class VoiceCommandTests: XCTestCase {
             ("Diva, translation stop", .off, nil),
             ("Diva, disable translation", .off, nil),
             ("Diva, no more translation", .off, nil),
+            ("Diva, translation an", .keywordsOn, nil),
+            ("Diva, turn an translation", .keywordsOn, nil),
+            ("Diva, translation aus", .off, nil),
+            ("Diva, translation auf", .off, nil),
+            ("Diva, turn translation aus", .off, nil),
             ("Deva, translate to French", .once, "fr"),
             ("Diwa. Translate to French", .once, "fr"),
         ]
@@ -359,5 +364,13 @@ final class TranslationQueueTests: XCTestCase {
         XCTAssertTrue(q.request(job(2, "x")))
         XCTAssertNil(q.next(for: 1))
         XCTAssertEqual(q.next(for: 2), job(2, "x"))
+    }
+}
+
+final class GermanOnOffTests: XCTestCase {
+    func testAGermanWordStillBeingSpokenCouldGrowIntoOnOrOff() {
+        XCTAssertEqual(VoiceCommand.parse("Diva, translation a"), .incomplete)
+        XCTAssertEqual(VoiceCommand.parse("Diva, translation au"), .incomplete)
+        XCTAssertEqual(VoiceCommand.parse("Diva, turn a"), .incomplete)
     }
 }

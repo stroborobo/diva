@@ -53,7 +53,11 @@ public enum VoiceCommand {
     /// `word` is normalised; `raw` is as heard, for words still being spoken.
     struct Token { var word: String; var raw: String; var end: String.Index }
 
-    /// Runs of letters, lowercased; "into" counts as "to", "please" is dropped.
+    /// Words the recognizer writes for another: "into" for "to", German "an" for
+    /// "on", "aus" and "auf" for "off" (spec 0.4.3).
+    static let aliases: [String: String] = ["into": "to", "an": "on", "aus": "off", "auf": "off"]
+
+    /// Runs of letters, lowercased; aliases count as their word, "please" is dropped.
     static func tokens(_ text: String) -> [Token] {
         var result: [Token] = []
         var i = text.startIndex
@@ -62,7 +66,7 @@ public enum VoiceCommand {
             var j = i
             while j < text.endIndex, text[j].isLetter { j = text.index(after: j) }
             let raw = text[i..<j].lowercased()
-            result.append(Token(word: raw == "into" ? "to" : raw, raw: raw, end: j))
+            result.append(Token(word: aliases[raw] ?? raw, raw: raw, end: j))
             i = j
         }
         return result
@@ -99,8 +103,8 @@ public enum VoiceCommand {
 
     /// The last word heard may be unfinished ("trans"): it could still grow into one of the options.
     private static func growing(_ word: String, in options: [String], last: Bool) -> Bool {
-        // "to" is also heard as "into".
-        last && (options + (options.contains("to") ? ["into"] : [])).contains { $0.hasPrefix(word) }
+        // "to" is also heard as "into", "on" as "an", "off" as "aus" or "auf".
+        last && (options + aliases.filter { options.contains($0.value) }.keys).contains { $0.hasPrefix(word) }
     }
 
     private static func match(_ slots: [Slot], _ words: ArraySlice<Token>) -> Match {
