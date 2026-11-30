@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.4
+-- version: 0.4.5
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -530,8 +530,9 @@ rule TextHeard {
 -- variants work: case, punctuation and "please" don't matter, "to" and
 -- "into" are the same, "translate" also counts as "translating" or
 -- "translation" where English allows it. The wake word also matches what
--- the recognizer makes of it ("Deva", "Diwa", "Diba" and the like; the
--- build collects the forms it sees). <language> is the English name of a
+-- the recognizer makes of it ("Deva", "Diwa", "Diba", "Diver" and the
+-- like; the build collects the forms it sees; "Diver" came on 30
+-- November). <language> is the English name of a
 -- language Apple's Translation framework supports ("French", "Spanish",
 -- "German", "Japanese", …). Examples per command, not exhaustive:
 --   once: "Diva, translate to <language>", "Diva, translate this into
