@@ -108,17 +108,11 @@ final class Controller: ObservableObject {
         fx.forEach { effects.yield($0) }
     }
 
-    /// Start, end and aborted are Diva's own synthesized tones; command and
-    /// warning stay system sounds.
+    /// Every tone is Diva's own, synthesized (spec 0.4.4).
     private var playing: NSSound?
     private func playTone(_ tone: Tone) {
-        if let wav = ToneSynth.wav(tone) {
-            playing = NSSound(data: wav)
-            playing?.play()
-            return
-        }
-        let names: [Tone: [String]] = [.command: ["Tink"], .warning: ["Basso", "Funk"]]
-        (names[tone] ?? []).lazy.compactMap { NSSound(named: $0) }.first?.play()
+        playing = NSSound(data: ToneSynth.wav(tone))
+        playing?.play()
     }
 
     /// SIGTERM (make install, logout, Activity Monitor) goes the way of Quit:

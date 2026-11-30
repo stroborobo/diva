@@ -63,7 +63,7 @@ func sendToApp(_ id: Wire.ToApp) {
             // The marked text as it stands goes into the field ("…" is only a placeholder).
             // The app said which marked text may be committed; a placeholder or a rejected dictation's words may not.
             Session.target?.commit(Session.marked)
-            Session.tone = ToneSynth.wav(.aborted).flatMap { NSSound(data: $0) }
+            Session.tone = NSSound(data: ToneSynth.wav(.aborted))
             Session.tone?.play()
             endDictation()
         }
