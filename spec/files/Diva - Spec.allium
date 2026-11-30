@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.5
+-- version: 0.4.6
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -73,11 +73,20 @@
 --   the menu and the settings window are plain and need no styling.
 -- Technique (decided): a menu-bar-only app (no Dock icon); the input
 --   method is built with InputMethodKit and shows the text as marked
---   text; speech recognition is Parakeet v3 through FluidAudio (exact
+--   text, looking like Apple's dictation: underlined, the cursor at its
+--   end, never selected (selected marked text that stayed behind after a
+--   focus change was replaced by the next dictation, 30 November); speech recognition is Parakeet v3 through FluidAudio (exact
 --   0.18.3) and its plain AsrManager. Diva windows the audio itself: it
 --   decodes the audio since the last confirmed word again and again and
 --   confirms the older words once that stretch gets long, so the cost
---   does not grow with the length of a dictation (yardstick 2).
+--   does not grow with the length of a dictation (yardstick 2). A word
+--   at the cut between confirmed text and the next stretch is never
+--   committed twice (a repeated word at the cut was seen on 30
+--   November); a word I really say twice stays twice. Decided by
+--   audio time, not by text: a word of the next stretch that starts
+--   within the audio already confirmed (allowing for the timestamps'
+--   precision) is the same word heard again; a repeat I speak has its
+--   own, later time.
 --   FluidAudio's own sliding-window manager is not used: it shows no
 --   text before its first window is full (7-14 s, tested in the build).
 --   The model stays loaded until quit.
@@ -223,6 +232,7 @@ entity Dictation {
     marked: String                  -- the marked (provisional) text after it
     translate_to: String?           -- target language of this dictation; null: no translation
     rejected: Boolean               -- started with "Diva" but no command was understood
+    command_heard: Boolean          -- a voice command was heard in this dictation
 }
 
 -- A translation mode, switched on by a voice command in one app and valid
@@ -396,7 +406,8 @@ rule HotkeyStartsDictation {
             committed: "",
             marked: "",
             translate_to: if exists mode: mode.target else: null,
-            rejected: false
+            rejected: false,
+            command_heard: false
         )
         if exists profile and profile.key_before_start != none:
             KeyPressed(profile.key_before_start)
@@ -528,8 +539,9 @@ rule TextHeard {
 --
 -- Matching is a small grammar, not a list of fixed sentences, so natural
 -- variants work: case, punctuation and "please" don't matter, "to" and
--- "into" are the same, "translate" also counts as "translating" or
--- "translation" where English allows it. The wake word also matches what
+-- "into" are the same, "translate" also counts as "translating",
+-- "translation" or "translated" ("Diva, always translated to French" is
+-- how the recognizer wrote it twice on 30 November). The wake word also matches what
 -- the recognizer makes of it ("Deva", "Diwa", "Diba", "Diver" and the
 -- like; the build collects the forms it sees; "Diver" came on 30
 -- November). <language> is the English name of a
@@ -563,6 +575,7 @@ rule CommandTranslateOnce {
     requires: command = once
     ensures:
         TonePlayed(command)
+        d.command_heard = true
         d.translate_to = language
 
     -- Only this dictation; a mode of this app is left as it is.
@@ -576,6 +589,7 @@ rule CommandTranslateAlways {
     requires: command = always
     ensures:
         TonePlayed(command)
+        d.command_heard = true
         if exists mode:
             mode.target = language
         else:
@@ -591,6 +605,7 @@ rule CommandKeywordsOn {
     requires: command = keywords_on
     ensures:
         TonePlayed(command)
+        d.command_heard = true
         if exists mode:
             mode.target = null
         else:
@@ -609,6 +624,7 @@ rule CommandTranslationOff {
     requires: command = off
     ensures:
         TonePlayed(command)
+        d.command_heard = true
         if exists mode:
             not exists mode
         d.translate_to = null
@@ -681,7 +697,9 @@ rule RejectedDictationEnds {
 -- A dictation that is only a command commits nothing (an empty commit)
 -- and still presses the profile's key after commit: in WoW, Return closes
 -- the chat the key before start opened. The command tone (see Tone) is
--- clearly not the warning tone.
+-- clearly not the warning tone. Such a dictation plays no end tone at
+-- stop: the command tone already said it was heard, and both together
+-- sounded muddled (30 November).
 
 -- The placeholder shows the mode: while a dictation translates, "…"
 -- reads "<CODE> …" with the target's language code in capitals ("FR
@@ -743,7 +761,8 @@ rule TranslatedDictationCommits {
         InputSourceRestored(d.previous_input_source)
         if exists profile and profile.key_after_commit != none:
             KeyPressed(profile.key_after_commit)
-        TonePlayed(end)
+        if not (d.command_heard and d.committed = "" and translated = ""):
+            TonePlayed(end)
         not exists d
         if app.quitting:
             DivaQuit()
@@ -767,7 +786,11 @@ rule HotkeyStopsDictation {
 -- text is committed there as it stands (the input method is asked to
 -- commit when it loses the field); what the recognizer still had is
 -- dropped. No key after commit: it would go to the app that has the
--- focus now.
+-- focus now. Focus has left when another field takes it or when another
+-- app (not Diva) comes to the front; the field events alone missed a
+-- switch twice on 30 November, because the Claude app's field detaches
+-- and attaches again as it loses the focus. A switch inside one app (a
+-- field that detaches and attaches again, WoW's chat) ends nothing.
 rule FocusLeavesField {
     when: FocusLeft(d)
     requires: d.status in {starting, listening}
@@ -824,7 +847,8 @@ rule DictationCommits {
         InputSourceRestored(d.previous_input_source)
         if exists profile and profile.key_after_commit != none:
             KeyPressed(profile.key_after_commit)
-        TonePlayed(end)
+        if not (d.command_heard and d.committed = "" and rest = ""):
+            TonePlayed(end)
         not exists d
         if app.quitting:
             DivaQuit()
