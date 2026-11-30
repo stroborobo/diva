@@ -428,3 +428,34 @@ final class TranslatedWordTests: XCTestCase {
         XCTAssertEqual(VoiceCommand.parse("Diva, translated to French"), .command(.once, language: "fr", rest: ""))
     }
 }
+
+/// The recordings of 30 Nov 16:38–16:49 (spec 0.4.7).
+final class SplitWakeWordTests: XCTestCase {
+    func testTheKeptRecordingsAreCommands() {
+        XCTAssertEqual(VoiceCommand.parse("Diva Stopped Translating."), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Die Word Translation aus."), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Die war Translation aus."), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva Translation aus."), .command(.off, language: nil, rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva Translation of."), .command(.off, language: nil, rest: "")) // 14:20:53
+    }
+
+    func testAGermanSentenceWithTheSameStartStaysText() {
+        for said in ["Die war schön.", "Die war in Berlin", "Die Selection blieb da.", "Die war"] {
+            let r = VoiceCommand.parse(said)
+            XCTAssertTrue(r == .notCommand || r == .growingWake, "\(said): \(r)")
+        }
+    }
+
+    func testTheStartOfASplitFormKeepsGrowing() {
+        for said in ["Die", "Die wa", "Die war translat", "Die Word translation a"] {
+            let r = VoiceCommand.parse(said)
+            XCTAssertTrue(r == .growingWake || r == .incomplete, "\(said): \(r)")
+        }
+    }
+
+    func testAGateStripsASplitWakeWordAndStoppedCommand() {
+        var g = VoiceGate(keywordMode: false)
+        XCTAssertEqual(g.filter(confirmed: "", volatile: "Die war Translation aus.", speechHeard: 3).found, .command(.off, language: nil))
+        XCTAssertEqual(g.stripped("Die war Translation aus. Hallo"), "Hallo")
+    }
+}

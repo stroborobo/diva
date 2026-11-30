@@ -47,6 +47,10 @@ public enum VoiceCommand {
         case command(TranslationCommand, language: String?, rest: String)
     }
 
+    /// Two-word forms of the wake word (the German model splits it), after "die";
+    /// they count only when a command follows (spec 0.4.7).
+    static let splitWakeWords: Set<String> = ["war", "word"]
+
     /// The wake word as the recognizer writes it; the build adds the forms it sees.
     static let wakeWords: Set<String> = ["diva", "deva", "diwa", "diba", "dewa", "deewa", "dieva", "diver"]
 
@@ -54,8 +58,9 @@ public enum VoiceCommand {
     struct Token { var word: String; var raw: String; var end: String.Index }
 
     /// Words the recognizer writes for another: "into" for "to", German "an" for
-    /// "on", "aus" and "auf" for "off" (spec 0.4.3).
-    static let aliases: [String: String] = ["into": "to", "an": "on", "aus": "off", "auf": "off"]
+    /// "on", "aus" and "auf" for "off" (spec 0.4.3), "of" for "off" (seen in the
+    /// recordings of 30 November), "stopped" for "stop" (spec 0.4.7).
+    static let aliases: [String: String] = ["into": "to", "an": "on", "aus": "off", "auf": "off", "of": "off", "stopped": "stop"]
 
     /// Runs of letters, lowercased; aliases count as their word, "please" is dropped.
     static func tokens(_ text: String) -> [Token] {
@@ -148,9 +153,16 @@ public enum VoiceCommand {
            text[first.end...].allSatisfy({ !$0.isLetter }) {
             return .growingWake
         }
-        guard wakeWords.contains(first.word) else { return .notCommand }
-        let words = all.dropFirst()
-        guard !words.isEmpty else { return .incomplete }
+        let split = first.word == "die" && all.count >= 2 && splitWakeWords.contains(all[1].word)
+        // "Die" or "Die wa" alone may still become "Die war"/"Die word"; a German sentence goes on as text.
+        if first.word == "die", !split,
+           all.count == 1 || (all.count == 2 && splitWakeWords.contains { $0.hasPrefix(all[1].raw) }),
+           text[all[all.count - 1].end...].allSatisfy({ !$0.isLetter }) {
+            return .growingWake
+        }
+        guard wakeWords.contains(first.word) || split else { return .notCommand }
+        let words = all.dropFirst(split ? 2 : 1)
+        guard !words.isEmpty else { return split ? .growingWake : .incomplete }
         var couldGrow = false
         for (command, slots) in patterns {
             switch match(slots, words) {
@@ -161,7 +173,8 @@ public enum VoiceCommand {
             case .none: break
             }
         }
-        return couldGrow ? .incomplete : .notUnderstood
+        // After a two-word form a non-command is just German text.
+        return couldGrow ? .incomplete : (split ? .notCommand : .notUnderstood)
     }
 
     /// A language name as the first word (keyword mode): its code and the rest.
