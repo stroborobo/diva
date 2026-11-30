@@ -24,15 +24,15 @@ public enum ToneSynth {
         switch tone {
         case .start:
             return Recipe(base: 523, partials: [Partial(multiple: 4, levelDB: -40, extraDecayDBPerMs: 0)],
-                          attackMs: 8, holdMs: 0, holdDBPerMs: 0, decayDBPerMs: 0.16, peak: 0.30)
+                          attackMs: 8, holdMs: 0, holdDBPerMs: 0, decayDBPerMs: 0.16, peak: 0.40)
         case .end:
             return Recipe(base: 784, partials: [Partial(multiple: 4, levelDB: -40, extraDecayDBPerMs: 0)],
-                          attackMs: 25, holdMs: 0, holdDBPerMs: 0, decayDBPerMs: 0.13, peak: 0.30)
+                          attackMs: 25, holdMs: 0, holdDBPerMs: 0, decayDBPerMs: 0.13, peak: 0.40)
         case .aborted:
             return Recipe(base: 416,
                           partials: [Partial(multiple: 3.96, levelDB: -15, extraDecayDBPerMs: 0.04),
                                      Partial(multiple: 10.67, levelDB: -29, extraDecayDBPerMs: 0.07)],
-                          attackMs: 8, holdMs: 150, holdDBPerMs: 0.03, decayDBPerMs: 0.12, peak: 0.17)
+                          attackMs: 8, holdMs: 150, holdDBPerMs: 0.03, decayDBPerMs: 0.12, peak: 0.23)
         case .command, .warning:
             return nil
         }

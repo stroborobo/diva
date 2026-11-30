@@ -11,7 +11,7 @@ final class TonesTests: XCTestCase {
     }
 
     func testPeakIsTheSpecifiedShareOfFullScale() throws {
-        for (tone, peak) in [(Tone.start, 0.30), (.end, 0.30), (.aborted, 0.17)] {
+        for (tone, peak) in [(Tone.start, 0.40), (.end, 0.40), (.aborted, 0.23)] {
             let top = try XCTUnwrap(ToneSynth.samples(tone)).map { abs(Double($0)) }.max() ?? 0
             XCTAssertEqual(top, peak, accuracy: 0.001, "\(tone)")
         }

@@ -107,7 +107,7 @@ the command and warning tones stay the system sounds Tink and Basso.
 
 ## Status
 
-Spec 0.4.1 built; see the newest file in `reports/` for what was tried and
+Spec 0.4.2 built; see the newest file in `reports/` for what was tried and
 what is still to check by hand (World of Warcraft with Telekin).
 `asr-bench` and `probe/ime-spike` are the experiments that led to it.
 
