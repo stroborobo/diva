@@ -3,7 +3,10 @@
 // the last spoken sample as if ⇧F12 came at once. Prints each step and the
 // metrics (marked-text changes, flicker, seam capitals), then checks the
 // final text against the script that was spoken:
-//   windowed <audio> [<script.txt>] [--quiet] [--no-pad] [--no-vad]
+//   windowed <audio> [<script.txt>] [--quiet] [--no-pad] [--no-vad] [--fast[=<step s>]]
+// --fast feeds the audio on a simulated clock, without sleeping: each decode
+// advances the clock by the time it really took (or by the fixed step), an
+// idle pass by 40 ms like the real loop.
 // Exit 1 when a word is doubled that the script does not double, when a word
 // is capitalized after a seam that the script writes in lower case, or when
 // three script words in a row are lost, or the script's last two words are
@@ -129,9 +132,13 @@ func main() async throws {
     var justCut = false
     var fed = 0
     let start = Date()
+    let fastArg = args.first { $0.hasPrefix("--fast") }
+    let fast = fastArg != nil
+    let fixedStep = fastArg.flatMap { $0.split(separator: "=").dropFirst().first }.flatMap { Double($0) }
+    var clock = 0.0
     // audio arrives in real time: decode whatever has "been spoken" by now
     while fed < audio.count {
-        let due = min(audio.count, Int(Date().timeIntervalSince(start) * 16_000))
+        let due = min(audio.count, Int(((fast ? clock : Date().timeIntervalSince(start))) * 16_000))
         hearing.append(Array(audio[fed..<due]))
         fed = due
         while let chunk = hearing.nextChunk {
@@ -139,9 +146,14 @@ func main() async throws {
             vadState = r.state
             hearing.rated(probability: useVad ? r.probability : 1)
         }
-        guard hearing.due else { try await Task.sleep(for: .milliseconds(40)); continue }
+        guard hearing.due else {
+            if fast { clock += 0.04 } else { try await Task.sleep(for: .milliseconds(40)) }
+            continue
+        }
         let segment = hearing.segment
+        let decodeStart = Date()
         let words = try await decode(segment)
+        if fast { clock += fixedStep ?? Date().timeIntervalSince(decodeStart) }
         let windowsBefore = hearing.windowing.windows
         let contextBefore = hearing.windowing.contextSeconds
         let shown = hearing.decoded(words, count: segment.count)
