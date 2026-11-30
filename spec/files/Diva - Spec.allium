@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.6
+-- version: 0.4.7
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -490,6 +490,14 @@ rule FieldCheckedWhileQuitting {
     -- Nothing was heard yet, so nothing is lost.
 }
 
+-- A dictation's text continues what stands before the cursor: when the
+-- character before it is not whitespace and the field is not empty there,
+-- Diva puts one space in front of the dictation's first text, unless that
+-- text starts with punctuation (",", ".", "?", "!", …). Without it two
+-- dictations ran together ("plaisir.Donc", 30 November). If the field
+-- does not tell the input method what stands before the cursor, Diva uses
+-- what its own last dictation committed into the same field.
+--
 -- What the recognizer hears right now: confirmed only grows, volatile may
 -- change completely. Confirmed text beyond what is committed is committed
 -- into the field at once; the rest stays marked. Volatile is held steady
@@ -540,11 +548,15 @@ rule TextHeard {
 -- Matching is a small grammar, not a list of fixed sentences, so natural
 -- variants work: case, punctuation and "please" don't matter, "to" and
 -- "into" are the same, "translate" also counts as "translating",
--- "translation" or "translated" ("Diva, always translated to French" is
--- how the recognizer wrote it twice on 30 November). The wake word also matches what
--- the recognizer makes of it ("Deva", "Diwa", "Diba", "Diver" and the
--- like; the build collects the forms it sees; "Diver" came on 30
--- November). <language> is the English name of a
+-- "translation" or "translated", and "stop" also as "stopped" (the
+-- recognizer wrote "Diva, always translated to French" and "Diva Stopped
+-- Translating" on 30 November). The wake word also matches what the
+-- recognizer makes of it, also as two words: "Deva", "Diwa", "Diba",
+-- "Diver", "Die war", "Die Word" and the like (the German model splits
+-- it; the recordings of 30 November 16:49 show "Die war Translation
+-- aus"). A two-word form counts only when a command follows, so a German
+-- sentence starting "Die war …" stays text. The build collects the forms
+-- it sees in the kept recordings. <language> is the English name of a
 -- language Apple's Translation framework supports ("French", "Spanish",
 -- "German", "Japanese", …). Examples per command, not exhaustive:
 --   once: "Diva, translate to <language>", "Diva, translate this into
