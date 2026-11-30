@@ -79,9 +79,24 @@ final class VoiceCommandTests: XCTestCase {
     }
 
     func testUnknownThingsAreNotUnderstood() {
-        for said in ["Diva is great", "Diva, translate to Klingon", "Diva, dance", "Diva, in the morning"] {
+        for said in ["Diva, translate to Klingon", "Diva, French is great"] {
             XCTAssertEqual(VoiceCommand.parse(said), .notUnderstood, said)
         }
+    }
+
+    /// Spec 0.4.9: a wake form without a core word, or a long text, is ordinary text.
+    func testAWakeFormWithoutACoreWordOrInALongTextIsText() {
+        for said in ["Diva is great", "Diva, dance", "Diva, in the morning", "Die war gut", "Diver is a bird",
+                     "Diver, translate the whole thing into French was what he said then",
+                     "Diva, translate to Klingon and then some more words"] {
+            XCTAssertEqual(VoiceCommand.parse(said), .notCommand, said)
+        }
+    }
+
+    func testSixWordsAreShortSevenAreNot() {
+        XCTAssertEqual(VoiceCommand.parse("Diva one two three four French"), .notUnderstood)
+        XCTAssertEqual(VoiceCommand.parse("Diva one two three four five French"), .notCommand)
+        XCTAssertEqual(VoiceCommand.parse("Die war one two three French"), .notUnderstood) // wake form counts as one
     }
 
     func testKeywordIsAWholeLanguageNameFirst() {
@@ -120,10 +135,10 @@ final class VoiceGateTests: XCTestCase {
 
     func testNotUnderstoodKeepsTheWords() {
         var g = VoiceGate(keywordMode: false)
-        let r = g.filter(confirmed: "", volatile: "Diva is great", speechHeard: 2)
+        let r = g.filter(confirmed: "", volatile: "Diva, translate to Klingon", speechHeard: 2)
         XCTAssertEqual(r.found, .notUnderstood)
-        XCTAssertEqual(r.volatile, "Diva is great")
-        XCTAssertEqual(g.stripped("Diva is great, really"), "Diva is great, really")
+        XCTAssertEqual(r.volatile, "Diva, translate to Klingon")
+        XCTAssertEqual(g.stripped("Diva, translate to Klingon, really"), "Diva, translate to Klingon, really")
     }
 
     func testKeywordOnlyInKeywordMode() {
@@ -160,9 +175,9 @@ final class VoiceGateTests: XCTestCase {
         var short = VoiceGate(keywordMode: false)
         XCTAssertEqual(short.finish("Diva, translation off"), .command(.off, language: nil))
         var growing = VoiceGate(keywordMode: false)
-        XCTAssertTrue(growing.filter(confirmed: "", volatile: "Diva, trans", speechHeard: 2).hold)
-        XCTAssertEqual(growing.finish("Diva, trans"), .notUnderstood)
-        XCTAssertEqual(growing.stripped("Diva, trans"), "Diva, trans")
+        XCTAssertTrue(growing.filter(confirmed: "", volatile: "Diva, translat", speechHeard: 2).hold)
+        XCTAssertEqual(growing.finish("Diva, translat"), .notUnderstood)
+        XCTAssertEqual(growing.stripped("Diva, translat"), "Diva, translat")
         var done = VoiceGate(keywordMode: false)
         _ = done.filter(confirmed: "", volatile: "Hello", speechHeard: 2)
         XCTAssertNil(done.finish("Hello"))
@@ -478,5 +493,20 @@ final class PastTenseVerbTests: XCTestCase {
             let r = VoiceCommand.parse(said)
             XCTAssertTrue(r == .incomplete || r == .growingWake, "\(said): \(r)")
         }
+    }
+}
+
+final class WakeFormTextTests: XCTestCase {
+    func testAnOrdinaryTextWithAWakeFormIsKeptWhole() {
+        var g = VoiceGate(keywordMode: false)
+        XCTAssertNil(g.filter(confirmed: "", volatile: "Die war gut gestern Abend.", speechHeard: 3).found)
+        XCTAssertNil(g.finish("Die war gut gestern Abend."))
+        XCTAssertEqual(g.stripped("Die war gut gestern Abend."), "Die war gut gestern Abend.")
+    }
+
+    func testAShortHalfCommandAtStopIsOrdinaryTextWithoutACoreWord() {
+        var g = VoiceGate(keywordMode: false)
+        XCTAssertTrue(g.filter(confirmed: "", volatile: "Diver turn", speechHeard: 2).hold)
+        XCTAssertNil(g.finish("Diver turn"))
     }
 }

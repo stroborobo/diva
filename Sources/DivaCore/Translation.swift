@@ -41,14 +41,14 @@ public enum VoiceCommand {
         case incomplete
         /// Only the start of a wake word ("Di"): could still become one.
         case growingWake
-        /// The wake word and something that is no command (or an unknown language).
+        /// A wake form and something that is no command, with a core word in a short
+        /// text (spec 0.4.9); any other text with a wake form is `notCommand`.
         case notUnderstood
         /// `rest` is the text after the command words: the dictation.
         case command(TranslationCommand, language: String?, rest: String)
     }
 
-    /// Two-word forms of the wake word (the German model splits it), after "die";
-    /// they count only when a command follows (spec 0.4.7).
+    /// Two-word forms of the wake word (the German model splits it), after "die".
     static let splitWakeWords: Set<String> = ["war", "word"]
 
     /// The wake word as the recognizer writes it; the build adds the forms it sees.
@@ -183,8 +183,36 @@ public enum VoiceCommand {
             case .none: break
             }
         }
-        // After a two-word form a non-command is just German text.
-        return couldGrow ? .incomplete : (split ? .notCommand : .notUnderstood)
+        if couldGrow || growsIntoCoreWord(all.last!, text: text) { return .incomplete }
+        return failsAsCommand(all, wakeTokens: split ? 2 : 1) ? .notUnderstood : .notCommand
+    }
+
+    /// A word that is a core word: it starts with "translat" or names a language.
+    private static func isCore(_ word: String) -> Bool {
+        word.hasPrefix("translat") || Languages.codes[word] != nil
+    }
+
+    /// The last word heard may still become a core word.
+    private static func growsIntoCoreWord(_ last: Token, text: String) -> Bool {
+        guard !isCore(last.word), text[last.end...].allSatisfy({ !$0.isLetter }) else { return false }
+        return "translat".hasPrefix(last.raw) || Languages.codes.keys.contains { $0.hasPrefix(last.raw) }
+    }
+
+    /// Short: at most this many words, the wake form counting as one (spec 0.4.9).
+    static let failedCommandWords = 6
+
+    private static func failsAsCommand(_ all: [Token], wakeTokens: Int) -> Bool {
+        all.count - wakeTokens + 1 <= failedCommandWords && all.dropFirst(wakeTokens).contains { isCore($0.word) }
+    }
+
+    /// At stop: a text that starts with a wake form and is no command is a failed
+    /// command only with a core word and a short text, else ordinary text.
+    public static func failsAtStop(_ text: String) -> Bool {
+        let all = tokens(text).filter { $0.word != "please" }
+        guard let first = all.first else { return false }
+        let split = first.word == "die" && all.count >= 2 && splitWakeWords.contains(all[1].word)
+        guard wakeWords.contains(first.word) || split else { return false }
+        return failsAsCommand(all, wakeTokens: split ? 2 : 1)
     }
 
     /// A language name as the first word (keyword mode): its code and the rest.
@@ -256,7 +284,7 @@ public struct VoiceGate: Sendable {
         checked = true
         let a = analyse(text)
         // A lone "Di" is a short dictation, not a command.
-        if a.hold { return a.partialWake ? nil : .notUnderstood }
+        if a.hold { return !a.partialWake && VoiceCommand.failsAtStop(text) ? .notUnderstood : nil }
         stripping = a.strip
         stripCut = max(0, text.count - (a.rest ?? text).count)
         return a.found
