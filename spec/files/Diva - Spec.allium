@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.7
+-- version: 0.4.8
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -90,6 +90,12 @@
 --   FluidAudio's own sliding-window manager is not used: it shows no
 --   text before its first window is full (7-14 s, tested in the build).
 --   The model stays loaded until quit.
+--   For the test phase Diva keeps each dictation's audio and recognizer
+--   results on this Mac (Application Support/Diva/Recordings), so a
+--   dictation can be replayed; files older than 30 days are deleted
+--   (about 24 MB a day). A word list for the recognizer stays out for
+--   now: it would bend all text, not only commands ("Die war" could
+--   become "Diva").
 --   Translation (from 0.2.0) uses Apple's Translation framework, which runs
 --   on the Mac; macOS downloads its language data, which the download
 --   clause under Fixed allows. If the framework needs a SwiftUI view
@@ -548,8 +554,10 @@ rule TextHeard {
 -- Matching is a small grammar, not a list of fixed sentences, so natural
 -- variants work: case, punctuation and "please" don't matter, "to" and
 -- "into" are the same, "translate" also counts as "translating",
--- "translation" or "translated", and "stop" also as "stopped" (the
--- recognizer wrote "Diva, always translated to French" and "Diva Stopped
+-- "translation" or "translated", and every verb of a command also
+-- counts in its "-ed" form ("stopped", "switched", "turned", "kept"):
+-- the t or d at the word boundary makes the recognizer write the past
+-- tense ("Diva, always translated to French" and "Diva Stopped
 -- Translating" on 30 November). The wake word also matches what the
 -- recognizer makes of it, also as two words: "Deva", "Diwa", "Diba",
 -- "Diver", "Die war", "Die Word" and the like (the German model splits
