@@ -392,7 +392,7 @@ final class CommandResidueTests: XCTestCase {
         var g = VoiceGate(keywordMode: false)
         _ = g.filter(confirmed: "", volatile: "Diva translate to French", speechHeard: 3)
         // "Diva" revised to a word that is no wake word: the characters first taken are cut
-        XCTAssertEqual(g.stripped("Dova translate to French hello"), "French hello")
+        XCTAssertEqual(g.stripped("Dova translate to French hello"), "hello")
         XCTAssertEqual(g.stripped("Diva translate to French hello"), "hello")
     }
 }
