@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.0
+-- version: 0.4.1
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -19,7 +19,8 @@
 --   ("Diva, translate to French") translate one dictation, or switch a
 --   translation mode for the app they are said in; live, on the Mac.
 --   From 0.4.0: tones for start, end and an unexpected end; installing
---   or terminating Diva commits a running dictation first.
+--   or terminating Diva commits a running dictation first. From 0.4.1:
+--   Diva's own soft tones for start, end and an unexpected end.
 -- Excludes (0.1.0 holds only what the yardstick needs):
 --   - Recording another hotkey (fixed ⇧F12)
 --   - Key combinations with modifiers before start and after commit
@@ -148,8 +149,28 @@ enum Reactivation { never | when_no_field | always }
 -- What a voice command asks for (see Rules: voice commands).
 enum TranslationCommand { once | always | keywords_on | off }
 
--- Diva's short tones, each a different system sound so I can tell them
--- apart without looking (which sounds is open; warning stays as built).
+-- Diva's short tones, each different so I can tell them apart without
+-- looking. command and warning stay the system sounds as built. start,
+-- end and aborted are Diva's own: synthesized from the numbers below,
+-- never a recorded or third-party sound file (the macOS dictation beeps
+-- were the model by ear only; system sounds like Glass and Sosumi were
+-- far too loud). Each tone is one note:
+--   - pitch: sine at the base frequency, plus the listed partials
+--     (multiple of the base, level relative to the base, extra decay of
+--     that partial in dB per ms from the first sample)
+--   - attack: raised-cosine fade-in over the attack time, no pitch glide
+--     (a glide made the onset sound open)
+--   - decay: after the attack, the level falls linearly in dB; with a
+--     hold, first at the hold rate for the hold time, then at the decay
+--     rate; the tone ends at -50 dB
+--   - level: the whole tone scaled so its peak sample is the given share
+--     of full scale, played at the system output volume
+--   | tone    | base   | partials                     | attack | hold            | decay       | peak |
+--   | start   | 523 Hz | ×4 at -40 dB                 | 8 ms   | none            | 0.16 dB/ms  | 0.30 |
+--   | end     | 784 Hz | ×4 at -40 dB                 | 25 ms  | none            | 0.13 dB/ms  | 0.30 |
+--   | aborted | 416 Hz | ×3.96 at -15 dB, 0.04 dB/ms; | 8 ms   | 150 ms at       | 0.12 dB/ms  | 0.17 |
+--   |         |        | ×10.67 at -29 dB, 0.07 dB/ms |        | 0.03 dB/ms      |             |      |
+-- I chose them by ear from variants on 30 November.
 enum Tone { start | end | aborted | command | warning }
 
 enum ProfileKey { none | return | escape | f13 | f14 | f15 | f16 | f17 | f18 | f19 | f20 }
