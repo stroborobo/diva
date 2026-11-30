@@ -114,7 +114,7 @@ final class FieldTrackerReplayTests: XCTestCase {
             case let .attach(id, app):
                 t.activate(id, app: app, at: time)
                 if begun, let target = t.target, target != id {
-                    checks.append((due, time, { $0.isTakenOver(by: id, at: time) }))
+                    checks.append((due, time, { $0.isTakenOver(by: id) }))
                 }
             case let .detach(id):
                 t.deactivate(id)
@@ -178,5 +178,32 @@ final class FieldTrackerReplayTests: XCTestCase {
 
     func testWoWsOwnTogglesAndTheReactivateStepEndNothing() {
         XCTAssertNil(replay(Array(log.prefix(6)) + [(40.0, .detach(Self.claude))], begin: 35.708))
+    }
+
+    /// 30 Nov 14:26:47, a dictation in the Claude app, then a click into Finder:
+    /// the Claude app's client bounced (detach, attach, detach) 48 ms before
+    /// Finder's field attached, so its last activate was within toggleWindow.
+    func testAClientBounceRightBeforeAnotherAppsFieldStillEndsTheDictation() {
+        let finder = 3
+        let events: [(Double, Event)] = [
+            (30.000, .attach(Self.claude, "com.anthropic.claudefordesktop")),
+            (47.779, .detach(Self.claude)), (47.780, .attach(Self.claude, "com.anthropic.claudefordesktop")),
+            (47.781, .commitAsked(Self.claude)), (47.782, .detach(Self.claude)),
+            (47.827, .attach(finder, "com.apple.finder")),
+            (51.478, .attach(Self.claude, "com.anthropic.claudefordesktop")), (51.479, .detach(finder)),
+        ]
+        XCTAssertEqual(replay(events, begin: 40.8), 47.827)
+    }
+
+    /// The user comes back at once: the dictation's client attaches again
+    /// after the other one, so nothing was taken.
+    func testTheDictationsClientAttachingAgainAfterTheOtherOneEndsNothing() {
+        let finder = 3
+        let events: [(Double, Event)] = [
+            (30.000, .attach(Self.claude, "com.anthropic.claudefordesktop")),
+            (47.779, .detach(Self.claude)), (47.800, .attach(finder, "com.apple.finder")),
+            (47.810, .detach(finder)), (47.820, .attach(Self.claude, "com.anthropic.claudefordesktop")),
+        ]
+        XCTAssertNil(replay(events, begin: 40.8))
     }
 }

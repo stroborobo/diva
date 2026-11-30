@@ -72,10 +72,15 @@ public struct FieldTracker: Equatable, Sendable {
         return true
     }
 
-    /// Asked `toggleWindow` after `other` attached at `time`: whether it took
-    /// the focus from the field this dictation writes to.
-    public func isTakenOver(by other: Int, at time: Double) -> Bool {
-        guard begun, let target, other != target, apps[other] != nil else { return false }
-        return isFocusLoss(target, at: time)
+    /// Asked `toggleWindow` after `other` attached: whether it took the focus
+    /// from the field this dictation writes to. It did when it is the attached
+    /// client now and attached after the dictation's client last did. A bounce
+    /// of the dictation's own client right before (Claude's app activates and
+    /// deactivates its client while another app comes to the front) must not
+    /// hide that, so the target's activate is compared by order, not by distance.
+    public func isTakenOver(by other: Int) -> Bool {
+        guard begun, let target, other != target, apps[other] != nil, attachedNow == other,
+              let attached = lastActivate[other] else { return false }
+        return attached > (lastActivate[target] ?? -.infinity)
     }
 }

@@ -140,9 +140,9 @@ final class DivaIMEController: IMKInputController {
     /// took the focus unless the dictation's client attaches again at once.
     private func otherFieldMayHaveFocus() {
         guard Session.dictating, let target = Session.tracker.target, target != id else { return }
-        let id = self.id, time = now(), app = Session.tracker.fieldApp ?? "?"
+        let id = self.id, app = Session.tracker.fieldApp ?? "?"
         DispatchQueue.main.asyncAfter(deadline: .now() + FieldTracker.toggleWindow + 0.01) {
-            guard Session.dictating, Session.tracker.isTakenOver(by: id, at: time) else { return }
+            guard Session.dictating, Session.tracker.isTakenOver(by: id) else { return }
             log("another field took the focus from \(app) during dictation")
             sendToApp(.focusLost)
         }
