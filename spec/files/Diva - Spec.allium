@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.8
+-- version: 0.4.9
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -562,8 +562,7 @@ rule TextHeard {
 -- recognizer makes of it, also as two words: "Deva", "Diwa", "Diba",
 -- "Diver", "Die war", "Die Word" and the like (the German model splits
 -- it; the recordings of 30 November 16:49 show "Die war Translation
--- aus"). A two-word form counts only when a command follows, so a German
--- sentence starting "Die war …" stays text. The build collects the forms
+-- aus"). The build collects the forms
 -- it sees in the kept recordings. <language> is the English name of a
 -- language Apple's Translation framework supports ("French", "Spanish",
 -- "German", "Japanese", …). Examples per command, not exhaustive:
@@ -583,8 +582,9 @@ rule TextHeard {
 -- The recognizer often writes German words for "on" and "off" (it heard
 -- "translation off" as "translation auf" on 30 November), and I may say
 -- them in German anyway: wherever "on" or "off" stands, "an" counts as
--- "on", "aus" and "auf" count as "off" ("Diva, translation aus", "Diva,
--- turn an translation").
+-- "on", "aus", "auf" and "of" count as "off" ("Diva, translation aus",
+-- "Diva, turn an translation"; "Translation of" in the recordings of 30
+-- November).
 -- Without "Diva" first, nothing is a command; a sentence may start with
 -- any word, "French" included.
 
@@ -669,8 +669,22 @@ rule KeywordHeard {
 -- final text at stop is checked instead, which is why the command rules
 -- also hold while committing.
 
--- "Diva" plus something that is no known command, or a language that is
--- not supported: the warning tone. Until stop the whole text is shown as
+-- A wake form at the start is not enough to make a failed command: many
+-- of them are ordinary words ("Diver", "Die war"), and a rejected
+-- dictation loses all its text. So a text that starts with a wake form
+-- and is no known command counts as a failed command only when it also
+-- holds a core word and is short; otherwise it is ordinary text, wake
+-- form included, and nothing about it is a command. Core words: any word
+-- starting with "translat" and the name of a language (<language>
+-- above); verbs like "turn", "keep" or "start" are no core words, they
+-- are too common in ordinary text. Short: at most 6 words, the wake form
+-- counting as one. "Die war gut" and a long dictation starting "Diver,
+-- …" stay text; "Die Virtual Translation of the F." (30 November) is a
+-- failed command. While the text could still grow into a failed command,
+-- Diva waits as for a command; at stop the final text decides.
+--
+-- A failed command ("Diva" plus something that is no known command, or
+-- a language that is not supported): the warning tone. Until stop the whole text is shown as
 -- heard, untranslated and with the command words, all of it marked, so I
 -- see what went wrong; nothing of it is committed, at stop it is dropped.
 -- Then I say the command again. Modes stay as they were.
