@@ -1,5 +1,5 @@
 -- allium: 3
--- version: 0.4.1
+-- version: 0.4.2
 -- Diva - Spec.allium
 
 -- Scope: Diva, a macOS menu bar app for dictation: the text appears live
@@ -166,11 +166,12 @@ enum TranslationCommand { once | always | keywords_on | off }
 --   - level: the whole tone scaled so its peak sample is the given share
 --     of full scale, played at the system output volume
 --   | tone    | base   | partials                     | attack | hold            | decay       | peak |
---   | start   | 523 Hz | ×4 at -40 dB                 | 8 ms   | none            | 0.16 dB/ms  | 0.30 |
---   | end     | 784 Hz | ×4 at -40 dB                 | 25 ms  | none            | 0.13 dB/ms  | 0.30 |
---   | aborted | 416 Hz | ×3.96 at -15 dB, 0.04 dB/ms; | 8 ms   | 150 ms at       | 0.12 dB/ms  | 0.17 |
+--   | start   | 523 Hz | ×4 at -40 dB                 | 8 ms   | none            | 0.16 dB/ms  | 0.40 |
+--   | end     | 784 Hz | ×4 at -40 dB                 | 25 ms  | none            | 0.13 dB/ms  | 0.40 |
+--   | aborted | 416 Hz | ×3.96 at -15 dB, 0.04 dB/ms; | 8 ms   | 150 ms at       | 0.12 dB/ms  | 0.23 |
 --   |         |        | ×10.67 at -29 dB, 0.07 dB/ms |        | 0.03 dB/ms      |             |      |
--- I chose them by ear from variants on 30 November.
+-- I chose them by ear from variants on 30 November; 0.4.2 raised the
+-- peaks by about 2.5 dB (0.30 was a little too quiet).
 enum Tone { start | end | aborted | command | warning }
 
 enum ProfileKey { none | return | escape | f13 | f14 | f15 | f16 | f17 | f18 | f19 | f20 }
