@@ -90,8 +90,8 @@ shown; "Diva" is the wake word, "please" and punctuation don't matter):
 - "Diva, translation on" switches that app to keyword mode: a language name as
   the first word ("Spanish, …") translates that dictation. "Diva, translation
   off" ends any mode of the app.
-- Modes live in memory (gone after a restart) and per app. A command tone
-  (Tink) confirms a command; the warning tone says "Diva …" was no command: that dictation shows everything heard marked, commits nothing and drops it at stop.
+- Modes live in memory (gone after a restart) and per app. The command tone
+  confirms a command; the warning tone says "Diva …" was no command: that dictation shows everything heard marked, commits nothing and drops it at stop.
   The placeholder reads "FR …" while translating, "TR …" in keyword mode.
 
 The translation runs on the Mac with Apple's Translation framework; the
@@ -101,9 +101,9 @@ plays the warning tone and dictates untranslated.
 
 ## Tones
 
-Start, end and an unexpected end each have their own soft tone, synthesized
-in `Sources/DivaCore/Tones.swift` from the spec's table (no sound files);
-the command and warning tones stay the system sounds Tink and Basso.
+Every tone is synthesized in `Sources/DivaCore/Tones.swift` from the spec's
+table (no sound files): start, end, an unexpected end, and the rising
+three-note command tone; the warning plays the unexpected-end tone.
 
 ## Status
 

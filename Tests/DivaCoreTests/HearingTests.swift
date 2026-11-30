@@ -58,6 +58,8 @@ final class SpeechTests: XCTestCase {
 
     func testAnIncompleteChunkWaitsAndIsFlushedAtTheStop() {
         var s = Speech()
+        s.append([Float](repeating: 1, count: Speech.chunkSamples))
+        _ = s.rated(probability: 0.9) // speech came before
         s.append([Float](repeating: 1, count: 100))
         XCTAssertNil(s.nextChunk)
         XCTAssertEqual(s.flush().count, 100)

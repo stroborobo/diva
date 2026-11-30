@@ -207,3 +207,42 @@ final class FieldTrackerReplayTests: XCTestCase {
         XCTAssertNil(replay(events, begin: 40.8))
     }
 }
+
+/// 30 Nov 14:42:25: the Claude app asked to commit and detached at once,
+/// Finder attached 39 ms later, the app committed 206 ms after the request;
+/// Electron had dropped the marked text by then.
+final class EarlyCommitTests: XCTestCase {
+    func testTheMarkedTextGoesInAtTheRequestAndTheFocusLossCommitAddsNothing() {
+        var e = EarlyCommit()
+        let marked = "Das ist ein Test"
+        XCTAssertEqual(e.request(marked: marked), marked) // 25.423: inserted now
+        XCTAssertEqual(e.remainder(of: marked), "")       // 25.629: the app commits the same marked text
+    }
+
+    func testABounceThatKeepsDictatingDoesNotInsertTheTextTwice() {
+        var e = EarlyCommit()
+        XCTAssertEqual(e.request(marked: "Das ist"), "Das ist")
+        XCTAssertEqual(e.shown("Das ist ein"), " ein")      // the next mark
+        XCTAssertEqual(e.remainder(of: "Das ist ein Test"), " ein Test") // the final commit
+        XCTAssertEqual(e.remainder(of: "later"), "later")   // nothing is held back after that
+    }
+
+    func testASecondRequestInsertsOnlyWhatIsNew() {
+        var e = EarlyCommit()
+        XCTAssertEqual(e.request(marked: "Das ist"), "Das ist")
+        XCTAssertNil(e.request(marked: "Das ist"))
+        XCTAssertEqual(e.request(marked: "Das ist ein"), " ein")
+    }
+
+    func testNothingMarkedInsertsNothing() {
+        var e = EarlyCommit()
+        XCTAssertNil(e.request(marked: ""))
+        XCTAssertEqual(e.remainder(of: "text"), "text")
+    }
+
+    func testRevisedTextIsInsertedWhole() {
+        var e = EarlyCommit()
+        _ = e.request(marked: "Das ist")
+        XCTAssertEqual(e.remainder(of: "Dass ist"), "Dass ist")
+    }
+}

@@ -16,6 +16,8 @@ final class Session {
     nonisolated(unsafe) static var refused = false
     /// The marked text as last shown, for an orphaned dictation to commit.
     nonisolated(unsafe) static var marked = ""
+    /// Marked text inserted because the client asked to commit (see EarlyCommit).
+    nonisolated(unsafe) static var early = EarlyCommit()
     /// Kept so the tone is not freed while it plays.
     nonisolated(unsafe) static var tone: NSSound?
     /// Runs while a dictation does: ends it when the app is gone (see AppWatch).
@@ -52,6 +54,7 @@ func sendToApp(_ id: Wire.ToApp) {
     Session.dictating = true
     Session.refused = false
     Session.marked = ""
+    Session.early.reset()
     Session.tracker.begin()
     var watch = AppWatch()
     let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -78,6 +81,7 @@ func sendToApp(_ id: Wire.ToApp) {
     Session.watchdog?.cancel()
     Session.watchdog = nil
     Session.dictating = false
+    Session.early.reset()
     Session.tracker.end()
     // Controllers of fields that are not attached any more are not needed.
     Session.controllers = Session.controllers.filter { Session.tracker.isAttached($0.key) }
@@ -114,10 +118,16 @@ final class DivaIMEController: IMKInputController {
         focusMayBeLost()
     }
 
-    /// The app decides what is committed, so only log it. Not a focus loss
-    /// in itself (FieldTracker): WoW asks when its chat opens.
+    /// Not a focus loss in itself (FieldTracker): WoW asks when its chat
+    /// opens. But a client that loses the focus (Electron) asks and drops the
+    /// marked text it still holds when it is committed later, so the
+    /// committable text goes in now.
     override func commitComposition(_ sender: Any!) {
         log("asked to commit by \(clientID(sender))")
+        guard Session.dictating, Session.tracker.target == id,
+              let text = Session.early.request(marked: Session.marked) else { return }
+        log("inserted \(text.count) characters at the request")
+        (sender as? IMKTextInput)?.insertText(text, replacementRange: notFound)
     }
 
     /// Decided a moment later: an activate of this client right before or
@@ -166,7 +176,8 @@ final class DivaIMEController: IMKInputController {
     func show(_ text: String, committable: Bool = true) {
         guard clientIsTheField() else { return }
         Session.marked = committable ? text : ""
-        client()?.setMarkedText(text, selectionRange: NSRange(location: text.utf16.count, length: 0),
+        let shown = Session.early.shown(text)
+        client()?.setMarkedText(shown, selectionRange: NSRange(location: shown.utf16.count, length: 0),
                                 replacementRange: notFound)
     }
 
@@ -174,7 +185,8 @@ final class DivaIMEController: IMKInputController {
         guard clientIsTheField() else { return }
         log("commit, \(text.count) characters")
         Session.marked = ""
-        if text.isEmpty { show("") } else { client()?.insertText(text, replacementRange: notFound) }
+        let rest = Session.early.remainder(of: text)
+        if rest.isEmpty { show("") } else { client()?.insertText(rest, replacementRange: notFound) }
     }
 }
 

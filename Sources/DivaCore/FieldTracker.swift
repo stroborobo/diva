@@ -84,3 +84,40 @@ public struct FieldTracker: Equatable, Sendable {
         return attached > (lastActivate[target] ?? -.infinity)
     }
 }
+
+/// A client that asks the input method to commit (Electron does when its
+/// window loses the focus) expects the marked text to be inserted then; it
+/// drops it when it is committed 200 ms later, after the focus decision
+/// (30 Nov 14:42:25: asked, detached, Finder attached, committed). So the
+/// committable marked text is inserted at the request. A client that only
+/// bounces keeps the dictation going: what the app sends next contains that
+/// text, which is then not inserted again.
+public struct EarlyCommit: Equatable, Sendable {
+    private var inserted = ""
+
+    public init() {}
+
+    /// The client asked to commit: the text to insert now (nil: nothing to insert).
+    public mutating func request(marked: String) -> String? {
+        let rest = shown(marked)
+        guard !rest.isEmpty else { return nil }
+        inserted += rest
+        return rest
+    }
+
+    /// `text` is what the app wants in the field in place of the marked text:
+    /// without what went in at the request. When the text does not start with
+    /// it (the recognizer revised it), it is inserted whole and the earlier
+    /// insertion stays.
+    public mutating func remainder(of text: String) -> String {
+        defer { inserted = "" }
+        return text.hasPrefix(inserted) ? String(text.dropFirst(inserted.count)) : text
+    }
+
+    /// The marked text to show while an early insertion stands.
+    public func shown(_ text: String) -> String {
+        text.hasPrefix(inserted) ? String(text.dropFirst(inserted.count)) : text
+    }
+
+    public mutating func reset() { inserted = "" }
+}
