@@ -193,7 +193,12 @@ final class DivaIMEController: IMKInputController {
         guard clientIsTheField() else { return }
         Session.marked = committable ? text : ""
         let shown = Session.early.shown(text)
-        client()?.setMarkedText(shown, selectionRange: NSRange(location: shown.utf16.count, length: 0),
+        // Like Apple's dictation: underlined, the cursor at the end, never selected.
+        let styled = NSAttributedString(string: shown, attributes: [
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .markedClauseSegment: 0,
+        ])
+        client()?.setMarkedText(styled, selectionRange: NSRange(location: shown.utf16.count, length: 0),
                                 replacementRange: notFound)
     }
 

@@ -96,6 +96,15 @@ final class WindowingTests: XCTestCase {
         XCTAssertEqual(w.text.marked, " erzähle")
     }
 
+    /// By audio time, not by text: the repeat is written differently (30 Nov: a repeated word at a cut).
+    func testAWordHeardAgainIsDroppedWhateverItIsWritten() {
+        var (w, drop) = confirmUpToDann()
+        let again = [Word(text: "Dan,", start: 8.1 - drop, end: 8.5 - drop),
+                     Word(text: "erzähle", start: 8.65 - drop, end: 9.1 - drop)]
+        _ = w.update(words: again, segmentDuration: 11.5 - drop)
+        XCTAssertEqual(w.text.marked, " erzähle")
+    }
+
     func testAWordSaidTwiceAcrossTheSeamStays() {
         var (w, drop) = confirmUpToDann()
         let twice = [Word(text: "dann", start: 8.55 - drop, end: 8.85 - drop),

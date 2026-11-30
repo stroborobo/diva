@@ -46,7 +46,7 @@ public enum Segmenter {
 /// decodes them again. The recognizer then reads the new words as the middle
 /// of a sentence (no capital after the seam), and a word cut in two is heard
 /// whole. Words whose middle lies in that context were confirmed already and
-/// are dropped, so no word is written twice.
+/// are dropped (by start time: a word that starts before the seam), so no word is written twice.
 ///
 /// Now and then a decode skips a whole phrase, sometimes two decodes in a
 /// row; confirming such a decode would drop that audio for good. So a word
@@ -66,8 +66,6 @@ public struct Windowing: Equatable, Sendable {
     public private(set) var windows = 0
     /// The new words of the decode before, to agree with.
     private var previous: [Word] = []
-    /// Where the last confirmed word ends, in the segment's times.
-    private var confirmedEnd = 0.0
     /// The most new words any decode found since the last cut.
     private var most = 0
     /// The first word after the last seam as the decode that cut wrote it,
@@ -76,9 +74,6 @@ public struct Windowing: Equatable, Sendable {
     /// Fewer words than `most` by more than this marks a skipping decode;
     /// a good decode may merge a word or two.
     static let skipTolerance = 2
-    /// How far the times of the same word move between two decodes: up to
-    /// two frames of 0.08 s were measured (probe/windowed).
-    static let shift = 0.2
 
     public init() {}
 
@@ -104,7 +99,6 @@ public struct Windowing: Equatable, Sendable {
         let seam = Self.seam(after: n, new: new, before: before)
         let drop = max(0, seam - Self.context)
         contextSeconds = seam - drop
-        confirmedEnd = lastEnd - drop
         previous = rest.map { Word(text: $0.text, start: $0.start - drop, end: $0.end - drop) }
         most = rest.count
         seamWord = rest.first
@@ -137,17 +131,16 @@ public struct Windowing: Equatable, Sendable {
         return (c, (c.isEmpty || v.isEmpty ? "" : " ") + v)
     }
 
-    /// The words after the context. A first word that is the last confirmed
-    /// word again and starts no later than `shift` after that one ends was
-    /// heard twice; a word said twice starts later. The limit: a word said
-    /// twice without a pause right at a seam is written once.
+    /// The words after the seam. The audio before the seam is confirmed, so a
+    /// word that starts in it is a word heard again, whatever its text: decided
+    /// by audio time only. A word said twice has its own, later start and
+    /// stays. The limit: the seam lies halfway between the last confirmed word
+    /// and the next one, so a next word that a later decode moves to start
+    /// before the seam is lost, and a repeat that a later decode moves past it
+    /// is written twice; the margin is a few hundredths of a second when the
+    /// words follow each other without a pause.
     private func fresh(_ words: [Word]) -> [Word] {
-        let new = words.filter { ($0.start + $0.end) / 2 >= contextSeconds }
-        if let first = new.first, let last = confirmed.last, Self.same(first, last),
-           first.start < confirmedEnd + Self.shift {
-            return Array(new.dropFirst())
-        }
-        return new
+        words.filter { $0.start >= contextSeconds }
     }
 
     /// A decode that starts at a seam may read its first word as a sentence
