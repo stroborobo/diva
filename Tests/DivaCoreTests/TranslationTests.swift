@@ -396,3 +396,35 @@ final class CommandResidueTests: XCTestCase {
         XCTAssertEqual(g.stripped("Diva translate to French hello"), "hello")
     }
 }
+
+final class CommandOnlyToneTests: XCTestCase {
+    private func stop(_ commands: [Event], final: Event, modes: [TranslationMode] = []) -> [Effect] {
+        var s = AppState(ownBundleID: "diva")
+        s.model = .ready; s.microphone = .granted; s.inputSourceReady = true; s.accessibility = true
+        s.modes = modes
+        var fx: [Effect] = []
+        for e: Event in [.hotkeyPressed(targetBundleID: "app", activeInputSource: "de"), .fieldChecked(hasTextField: true)] + commands
+            + [.hotkeyPressed(targetBundleID: "app", activeInputSource: "Diva"), final] {
+            (s, fx) = reduce(s, e)
+        }
+        return fx
+    }
+
+    func testADictationThatWasOnlyACommandPlaysNoEndTone() {
+        XCTAssertFalse(stop([.voiceCommandHeard(.off, language: nil)], final: .finalTextRecognized(rest: "")).contains(.tonePlayed(.end)))
+        XCTAssertFalse(stop([.voiceCommandHeard(.always, language: "fr")], final: .finalTranslationReady("")).contains(.tonePlayed(.end)))
+    }
+
+    func testACommandWithTextAfterItStillPlaysTheEndTone() {
+        XCTAssertTrue(stop([.voiceCommandHeard(.off, language: nil)], final: .finalTextRecognized(rest: "hello")).contains(.tonePlayed(.end)))
+        XCTAssertTrue(stop([], final: .finalTextRecognized(rest: "")).contains(.tonePlayed(.end)))
+    }
+}
+
+final class TranslatedWordTests: XCTestCase {
+    /// 30 Nov 15:29:54: "Diva always translated to French" landed as plain text.
+    func testTranslatedCountsAsTranslate() {
+        XCTAssertEqual(VoiceCommand.parse("Diva, always translated to French"), .command(.always, language: "fr", rest: ""))
+        XCTAssertEqual(VoiceCommand.parse("Diva, translated to French"), .command(.once, language: "fr", rest: ""))
+    }
+}

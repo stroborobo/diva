@@ -74,6 +74,8 @@ public struct Dictation: Equatable, Sendable {
     /// Started with "Diva" but no command was understood: everything heard stays
     /// marked, nothing is committed, and the text is dropped at stop.
     public var rejected = false
+    /// A voice command was heard in this dictation.
+    public var commandHeard = false
 }
 
 public struct AppState: Equatable, Sendable {
@@ -333,6 +335,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         if command == .once || command == .always, language == nil { break }
         fx.append(.tonePlayed(.command))
         d.awaitingLanguage = false
+        d.commandHeard = true
         let target: String? = (command == .once || command == .always) ? language : nil
         switch command {
         case .once: break
@@ -372,7 +375,8 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         guard let d = s.dictation, d.status == .committing, d.translateTo != nil else { break }
         fx += [.textCommittedIntoField(translated), .inputSourceRestored(d.previousInputSource)]
         if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
-        fx.append(.tonePlayed(.end))
+        // A dictation that was only a command already played the command tone.
+        if !(d.commandHeard && d.committed.isEmpty && translated.isEmpty) { fx.append(.tonePlayed(.end)) }
         s.dictation = nil
         if s.quitting { fx.append(.quit) }
 
@@ -387,7 +391,7 @@ public func reduce(_ state: AppState, _ event: Event) -> (AppState, [Effect]) {
         }
         fx += [.textCommittedIntoField(rest), .inputSourceRestored(d.previousInputSource)]
         if let key = s.profile(for: d.targetBundleID)?.keyAfterCommit, key != .none { fx.append(.keyPressed(key)) }
-        fx.append(.tonePlayed(.end))
+        if !(d.commandHeard && d.committed.isEmpty && rest.isEmpty) { fx.append(.tonePlayed(.end)) }
         s.dictation = nil
         if s.quitting { fx.append(.quit) }
 

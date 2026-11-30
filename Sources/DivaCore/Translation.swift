@@ -73,7 +73,7 @@ public enum VoiceCommand {
     }
 
     private enum Slot { case word([String]), language }
-    private static let translate: Slot = .word(["translate", "translating", "translation", "translates"])
+    private static let translate: Slot = .word(["translate", "translating", "translation", "translates", "translated"])
     private static func w(_ words: String...) -> Slot { .word(words) }
 
     private static let patterns: [(TranslationCommand, [Slot])] = [
