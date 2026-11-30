@@ -48,6 +48,8 @@ final class Controller: ObservableObject {
     private var dictationID = 0
     /// The first field check since the start may reactivate the app once.
     private var restartRetried = false
+    /// When the last dictation ended (the input source was restored).
+    private var lastEnd: Date?
 
     init() {
         var profiles: [Profile] = []
@@ -243,6 +245,7 @@ final class Controller: ObservableObject {
         case .finalRecognitionRequested: requestFinalRecognition()
         case let .inputSourceRestored(id):
             log("restoring source \(id) \(sinceHotkey)")
+            lastEnd = Date()
             await ime.send(.end)
             InputSource.select(id)
         case .recognitionDiscarded: await discardRecognition()
@@ -265,8 +268,10 @@ final class Controller: ObservableObject {
             // reactivates the app once, which makes it attach again.
             // Not when the profile's own reactivation already ran for this press.
             let profileReactivated = state.profile(for: state.dictation?.targetBundleID)?.reactivateAfterSwitch ?? .never != .never
-            if !found, !restartRetried, !profileReactivated, let id = state.dictation?.targetBundleID {
-                log("no field attached at the first dictation since the start: reactivating \(id) once")
+            let sinceEnd = lastEnd.map { Date().timeIntervalSince($0) }
+            if FieldRetry.shouldRetry(found: found, firstSinceStart: !restartRetried, secondsSinceLastEnd: sinceEnd,
+                                      profileReactivates: profileReactivated), let id = state.dictation?.targetBundleID {
+                log("no field attached at the first dictation since the start or soon after an end: reactivating \(id) once")
                 await reactivate(id, .always)
                 found = await checkField()
             }

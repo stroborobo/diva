@@ -41,10 +41,14 @@ public struct FieldTracker: Equatable, Sendable {
         if attachedNow == client { attachedNow = nil }
     }
 
+    /// The app in front when the dictation began (nil when it was Diva or unknown).
+    private var home: String?
+
     /// A dictation starts: only a client attached now or from here on counts.
-    public mutating func begin() {
+    public mutating func begin(frontmost: String? = nil) {
         begun = true
         target = attachedNow
+        home = frontmost == Wire.appBundleID ? nil : frontmost
     }
 
     /// A dictation ends. What belongs to it goes: the target and the entries of
@@ -53,6 +57,7 @@ public struct FieldTracker: Equatable, Sendable {
     public mutating func end() {
         begun = false
         target = nil
+        home = nil
         apps = apps.filter { $0.key == attachedNow }
         lastActivate = lastActivate.filter { $0.key == attachedNow }
     }
@@ -70,6 +75,18 @@ public struct FieldTracker: Equatable, Sendable {
         guard begun, client == target else { return false }
         if let activated = lastActivate[client], abs(activated - time) <= Self.toggleWindow { return false }
         return true
+    }
+
+    /// Asked `toggleWindow` after the frontmost application changed (or a
+    /// client attached or detached): whether another app is in front of the
+    /// one the dictation began in. Client events cannot tell this reliably: a
+    /// client's bounce in the same few milliseconds as another app's attach
+    /// hides the order (30 Nov 15:15:56, Claude app and Safari). The front
+    /// app does not change with a client's toggle (World of Warcraft), and
+    /// Diva itself in front (reactivation, its settings) is not a loss.
+    public func isLeftBehind(frontmost: String?) -> Bool {
+        guard begun, let home, let frontmost else { return false }
+        return frontmost != home && frontmost != Wire.appBundleID
     }
 
     /// Asked `toggleWindow` after `other` attached: whether it took the focus
@@ -120,4 +137,21 @@ public struct EarlyCommit: Equatable, Sendable {
     }
 
     public mutating func reset() { inserted = "" }
+}
+
+/// Whether a field check that found no field tries once more with the app
+/// reactivated. The input method does not always attach at once after a
+/// restart, nor shortly after a dictation ended (30 Nov 15:17: presses 1.4 s
+/// and 0.2 s after an end saw no field for the whole wait, the press after
+/// each worked). The cause is not known; one reactivation is what helped at
+/// the first press after a start.
+public enum FieldRetry {
+    /// A press this soon after an end counts as "shortly after".
+    public static let afterEnd = 10.0
+
+    public static func shouldRetry(found: Bool, firstSinceStart: Bool, secondsSinceLastEnd: Double?,
+                                   profileReactivates: Bool) -> Bool {
+        guard !found, !profileReactivates else { return false }
+        return firstSinceStart || (secondsSinceLastEnd.map { $0 < afterEnd } ?? false)
+    }
 }

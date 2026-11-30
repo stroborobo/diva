@@ -246,3 +246,68 @@ final class EarlyCommitTests: XCTestCase {
         XCTAssertEqual(e.remainder(of: "Dass ist"), "Dass ist")
     }
 }
+
+final class FrontmostTests: XCTestCase {
+    static let claude = "com.anthropic.claudefordesktop", safari = "com.apple.Safari"
+
+    /// 30 Nov 15:15:56.186: Safari's client attached, then the Claude app's
+    /// again within the same millisecond, so the attach order showed nothing;
+    /// the dictation ran on and was lost. The front app shows it.
+    func testAnotherAppInFrontEndsTheDictationWhateverTheClientsDid() {
+        var t = FieldTracker()
+        t.activate(1, app: Self.claude, at: 0)
+        t.begin(frontmost: Self.claude)
+        t.deactivate(1)
+        t.activate(2, app: Self.safari, at: 56.187)
+        t.activate(1, app: Self.claude, at: 56.187)
+        t.deactivate(1)
+        XCTAssertFalse(t.isTakenOver(by: 2)) // the 0.4.3 rule: no answer
+        XCTAssertTrue(t.isLeftBehind(frontmost: Self.safari))
+    }
+
+    func testTheSameAppInFrontIsNoLoss() {
+        var t = FieldTracker()
+        t.begin(frontmost: Self.claude)
+        XCTAssertFalse(t.isLeftBehind(frontmost: Self.claude)) // a bounce within one app
+        XCTAssertFalse(t.isLeftBehind(frontmost: nil))
+    }
+
+    func testDivaInFrontIsNoLossAndNeitherIsAnUnknownStart() {
+        var t = FieldTracker()
+        t.begin(frontmost: Self.claude)
+        XCTAssertFalse(t.isLeftBehind(frontmost: Wire.appBundleID)) // reactivation, settings window
+        var u = FieldTracker()
+        u.begin(frontmost: Wire.appBundleID) // began with Diva in front: nothing to compare
+        XCTAssertFalse(u.isLeftBehind(frontmost: Self.safari))
+        var v = FieldTracker()
+        v.begin()
+        XCTAssertFalse(v.isLeftBehind(frontmost: Self.safari))
+    }
+
+    func testOutsideADictationNothingIsLeftBehind() {
+        var t = FieldTracker()
+        t.begin(frontmost: Self.claude)
+        t.end()
+        XCTAssertFalse(t.isLeftBehind(frontmost: Self.safari))
+    }
+}
+
+final class FieldRetryTests: XCTestCase {
+    /// 30 Nov 15:17: presses 1.4 s and 0.2 s after an end saw no field.
+    func testAPressSoonAfterAnEndRetriesOnce() {
+        for seconds in [1.4, 0.2] {
+            XCTAssertTrue(FieldRetry.shouldRetry(found: false, firstSinceStart: false, secondsSinceLastEnd: seconds, profileReactivates: false))
+        }
+    }
+
+    func testNoRetryWhenAFieldWasFoundOrALongTimePassedOrTheProfileReactivates() {
+        XCTAssertFalse(FieldRetry.shouldRetry(found: true, firstSinceStart: true, secondsSinceLastEnd: 1, profileReactivates: false))
+        XCTAssertFalse(FieldRetry.shouldRetry(found: false, firstSinceStart: false, secondsSinceLastEnd: 60, profileReactivates: false))
+        XCTAssertFalse(FieldRetry.shouldRetry(found: false, firstSinceStart: false, secondsSinceLastEnd: nil, profileReactivates: false))
+        XCTAssertFalse(FieldRetry.shouldRetry(found: false, firstSinceStart: true, secondsSinceLastEnd: nil, profileReactivates: true))
+    }
+
+    func testTheFirstPressSinceTheStartStillRetries() {
+        XCTAssertTrue(FieldRetry.shouldRetry(found: false, firstSinceStart: true, secondsSinceLastEnd: nil, profileReactivates: false))
+    }
+}

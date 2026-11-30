@@ -55,7 +55,7 @@ func sendToApp(_ id: Wire.ToApp) {
     Session.refused = false
     Session.marked = ""
     Session.early.reset()
-    Session.tracker.begin()
+    Session.tracker.begin(frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     var watch = AppWatch()
     let timer = DispatchSource.makeTimerSource(queue: .main)
     timer.schedule(deadline: .now() + AppWatch.interval, repeating: AppWatch.interval)
@@ -97,6 +97,7 @@ final class DivaIMEController: IMKInputController {
         Session.tracker.activate(id, app: clientID(sender), at: now())
         log("attached to a field in \(clientID(sender))")
         otherFieldMayHaveFocus()
+        Self.frontmostMayHaveChanged()
     }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -116,6 +117,7 @@ final class DivaIMEController: IMKInputController {
         if Session.tracker.target != id { Session.controllers[id] = nil }
         log("detached from \(clientID(sender))")
         focusMayBeLost()
+        Self.frontmostMayHaveChanged()
     }
 
     /// Not a focus loss in itself (FieldTracker): WoW asks when its chat
@@ -143,6 +145,20 @@ final class DivaIMEController: IMKInputController {
             } else {
                 log("activate and deactivate of the same field: not a focus change")
             }
+        }
+    }
+
+    /// The app in front is not the one the dictation began in (FieldTracker):
+    /// asked a moment after every client event and every change of the front
+    /// app. The decision is made after `toggleWindow`, so a quick switch away
+    /// and back ends nothing.
+    static func frontmostMayHaveChanged() {
+        guard Session.dictating else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + FieldTracker.toggleWindow + 0.01) {
+            let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            guard Session.dictating, Session.tracker.isLeftBehind(frontmost: front) else { return }
+            log("\(front ?? "?") is in front of the dictation's app: focus lost")
+            sendToApp(.focusLost)
         }
     }
 
@@ -222,6 +238,9 @@ func main() {
         exit(1)
     }
     CFMessagePortSetDispatchQueue(port, .main)
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { _ in
+        DivaIMEController.frontmostMayHaveChanged()
+    }
     log("port up, IMK server \(server == nil ? "missing" : "up")")
     // Both must live as long as the process: a released port or server stops answering.
     withExtendedLifetime((server, port)) { NSApplication.shared.run() }
