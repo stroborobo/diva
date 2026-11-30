@@ -99,9 +99,15 @@ languages (French, and the language you speak) must be added in System
 Settings → General → Language & Region → Translation Languages, else Diva
 plays the warning tone and dictates untranslated.
 
+## Tones
+
+Start, end and an unexpected end each have their own soft tone, synthesized
+in `Sources/DivaCore/Tones.swift` from the spec's table (no sound files);
+the command and warning tones stay the system sounds Tink and Basso.
+
 ## Status
 
-Spec 0.3.1 built; see the newest file in `reports/` for what was tried and
+Spec 0.4.1 built; see the newest file in `reports/` for what was tried and
 what is still to check by hand (World of Warcraft with Telekin).
 `asr-bench` and `probe/ime-spike` are the experiments that led to it.
 

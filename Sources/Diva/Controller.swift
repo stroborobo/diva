@@ -108,10 +108,16 @@ final class Controller: ObservableObject {
         fx.forEach { effects.yield($0) }
     }
 
-    /// Each tone is a different system sound, to tell them apart without looking.
+    /// Start, end and aborted are Diva's own synthesized tones; command and
+    /// warning stay system sounds.
+    private var playing: NSSound?
     private func playTone(_ tone: Tone) {
-        let names: [Tone: [String]] = [.start: ["Pop"], .end: ["Glass"], .aborted: ["Sosumi"],
-                                       .command: ["Tink"], .warning: ["Basso", "Funk"]]
+        if let wav = ToneSynth.wav(tone) {
+            playing = NSSound(data: wav)
+            playing?.play()
+            return
+        }
+        let names: [Tone: [String]] = [.command: ["Tink"], .warning: ["Basso", "Funk"]]
         (names[tone] ?? []).lazy.compactMap { NSSound(named: $0) }.first?.play()
     }
 

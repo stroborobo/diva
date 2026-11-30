@@ -16,6 +16,8 @@ final class Session {
     nonisolated(unsafe) static var refused = false
     /// The marked text as last shown, for an orphaned dictation to commit.
     nonisolated(unsafe) static var marked = ""
+    /// Kept so the tone is not freed while it plays.
+    nonisolated(unsafe) static var tone: NSSound?
     /// Runs while a dictation does: ends it when the app is gone (see AppWatch).
     nonisolated(unsafe) static var watchdog: DispatchSourceTimer?
     static var target: DivaIMEController? { tracker.target.flatMap { controllers[$0] } }
@@ -61,7 +63,8 @@ func sendToApp(_ id: Wire.ToApp) {
             // The marked text as it stands goes into the field ("…" is only a placeholder).
             // The app said which marked text may be committed; a placeholder or a rejected dictation's words may not.
             Session.target?.commit(Session.marked)
-            (NSSound(named: "Sosumi"))?.play()
+            Session.tone = ToneSynth.wav(.aborted).flatMap { NSSound(data: $0) }
+            Session.tone?.play()
             endDictation()
         }
     }
