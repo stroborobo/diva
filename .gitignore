@@ -4,3 +4,4 @@ testdata/
 .build/
 build/
 probe/windowed/audio/*.aiff
+.direnv/
